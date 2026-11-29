@@ -8,6 +8,10 @@ import { welcomeOffer } from './discount.js';
 // rename, but MAIL_FROM is the honest name for it now.
 const FROM_ADDRESS = process.env.MAIL_FROM || process.env.SMTP_USER;
 const STORE_EMAIL = process.env.STORE_NOTIFICATION_EMAIL || FROM_ADDRESS;
+// Shown in every email's footer, as the designs specify. Kept beside
+// STORE_EMAIL rather than imported from src/data/business.js, which the
+// backend cannot reach — the two are called out in each other's comments.
+const STORE_PHONE = process.env.STORE_PHONE || '+91 9952228533';
 const STORE_FROM = `"MORBEI" <${FROM_ADDRESS}>`;
 
 // User-supplied strings go into HTML emails — escape them so a crafted
@@ -82,7 +86,40 @@ const rupees = (n) => `RS. ${Number(n || 0).toLocaleString('en-IN')}`;
 
 // Standard is free and slow, priority is paid and quick. The confirmation
 // page quotes 7–14 days whatever was chosen, which is wrong for priority.
-const DELIVERY_ESTIMATE = { standard: '7–14 DAYS', priority: '3–5 DAYS' };
+// Days to the far end of each shipping method's window. The order designs
+// show a date rather than the range this replaced.
+const DELIVERY_DAYS = { standard: 14, priority: 5 };
+
+/**
+ * "27TH SEPTEMBER" — the date the designs put under the heading.
+ *
+ * Worded "BY" rather than the design's "IS ON". This shop fulfils by hand
+ * and the estimate is a 7-14 day range; naming one day as the day it will
+ * arrive is a promise nothing here can keep, and the customer who reads it
+ * as a commitment writes in on the 28th.
+ */
+function deliveryByDate(order) {
+    const method = (order.shipping_method || 'standard').toLowerCase();
+    const days = DELIVERY_DAYS[method] || DELIVERY_DAYS.standard;
+    const d = new Date(order.created_at || Date.now());
+    d.setDate(d.getDate() + days);
+    const n = d.getDate();
+    const suffix = n % 10 === 1 && n !== 11 ? 'ST' : n % 10 === 2 && n !== 12 ? 'ND'
+        : n % 10 === 3 && n !== 13 ? 'RD' : 'TH';
+    return `${n}${suffix} ${d.toLocaleString('en-GB', { month: 'long' }).toUpperCase()}`;
+}
+
+/** The dated line, at the size the designs give it. */
+const deliveryRow = (order) => `
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:34px 24px 0 24px;font-family:Helvetica,Arial,sans-serif;font-size:14px;letter-spacing:0.14em;color:#ffffff;">
+        ESTIMATED DELIVERY BY ${deliveryByDate(order)}
+      </td></tr>`;
+
+/** The underlined link the order designs use in place of a filled button. */
+const statusLinkRow = () => `
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:20px 24px 0 24px;">
+        <a href="${SITE_URL}/order-details" class="c-w" style="font-family:Helvetica,Arial,sans-serif;font-size:10px;letter-spacing:0.18em;color:#ffffff;text-decoration:underline;">CHECK ORDER STATUS</a>
+      </td></tr>`;
 
 /** Variant options as one line: "IVORY / M". */
 function lineOptions(l) {
@@ -209,26 +246,30 @@ ${intro ? `
 
 ${body}
 
-${cta ? `
-      <tr><td align="center" style="padding:44px 24px 0 24px;">
+${cta ? (cta.style === 'link' ? `
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:22px 24px 0 24px;">
+        <a href="${esc(cta.href)}" class="c-w" style="font-family:Helvetica,Arial,sans-serif;font-size:10px;letter-spacing:0.18em;color:#ffffff;text-decoration:underline;">${esc(cta.label)}</a>
+      </td></tr>` : `
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:44px 24px 0 24px;">
         <table role="presentation" cellpadding="0" cellspacing="0" border="0">
           <tr><td bgcolor="#ffffff" class="bg-w" style="background-color:#ffffff;padding:16px 44px;">
             <a href="${esc(cta.href)}" class="c-k" style="font-family:Helvetica,Arial,sans-serif;font-size:11px;letter-spacing:0.26em;color:#0a0a0a;text-decoration:none;">${esc(cta.label)}</a>
           </td></tr>
         </table>
-      </td></tr>` : ''}
+      </td></tr>`) : ''}
 
 ${media ? `
       <tr><td align="center" style="padding:44px 0 0 0;">
         ${media}
       </td></tr>` : ''}
 
-      <tr><td align="center" class="c-f" style="padding:44px 24px 12px 24px;font-family:Helvetica,Arial,sans-serif;font-size:11px;line-height:20px;color:#6a6a6a;">
-        For any queries, reply to this email or contact
-        <a href="mailto:${esc(STORE_EMAIL)}" class="c-m" style="color:#8a8a8a;">${esc(STORE_EMAIL)}</a>.
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-f" style="background-color:#0a0a0a;padding:44px 24px 10px 24px;font-family:Helvetica,Arial,sans-serif;font-size:10px;line-height:19px;letter-spacing:0.14em;color:#6a6a6a;">
+        FOR QUERIES OR CUSTOMER SUPPORT CONTACT<br>
+        <a href="mailto:${esc(STORE_EMAIL)}" class="c-f" style="color:#6a6a6a;text-decoration:none;">${esc(STORE_EMAIL.toUpperCase())}</a><br>
+        ${esc(STORE_PHONE)}
       </td></tr>
-      <tr><td align="center" class="c-c" style="padding:0 24px 44px 24px;font-family:Helvetica,Arial,sans-serif;font-size:10px;letter-spacing:0.16em;color:#4a4a4a;">
-        © ${new Date().getFullYear()} MORBEI${footerNote ? `<br><br>${footerNote}` : ''}
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-c" style="background-color:#0a0a0a;padding:18px 24px 44px 24px;font-family:Helvetica,Arial,sans-serif;font-size:10px;letter-spacing:0.16em;color:#4a4a4a;">
+        © ${new Date().getFullYear()} MORBEI. ALL RIGHTS RESERVED.${footerNote ? `<br><br>${footerNote}` : ''}
       </td></tr>
 
     </table>
@@ -236,6 +277,66 @@ ${media ? `
   </td></tr>
 </table>
 </body></html>`;
+}
+
+/**
+ * The order summary the designs repeat in all three order emails: the lines
+ * with their prices, the totals, and where it is going.
+ *
+ * One function because the designs are identical across confirmed, shipped
+ * and delivered — the only thing that changes above it is the heading. Three
+ * copies of this markup would drift, and the one that drifted would be the
+ * one nobody re-read.
+ */
+function orderSummaryBlock({ cartLines, order, addr = {}, user = {} }) {
+    const paid = Number(order.total_amount) / 100;
+    const itemsTotal = (cartLines || []).reduce((sum, l) => sum + l.price * l.quantity, 0);
+    const shippingPaid = Math.max(0, paid - itemsTotal);
+    const method = (order.shipping_method || 'standard').toLowerCase();
+    const methodLabel = method === 'priority' ? 'PRIORITY' : 'STANDARD';
+
+    const addressLines = [
+        [addr.firstName || user.first_name, addr.lastName || user.last_name].filter(Boolean).join(' '),
+        addr.address || addr.address1,
+        [addr.city, addr.state || addr.province, addr.zip].filter(Boolean).join(', '),
+        addr.country || 'India',
+        addr.phone || user.phone,
+    ].filter((l) => l && String(l).trim());
+
+    return `${RULE}
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:32px 24px 0 24px;font-family:Helvetica,Arial,sans-serif;font-size:11px;letter-spacing:0.26em;color:#ffffff;">
+        ORDER SUMMARY
+      </td></tr>
+      <tr><td bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:24px 24px 0 24px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+          ${itemRowsHtml(cartLines, { showPrice: true })}
+        </table>
+
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-family:Helvetica,Arial,sans-serif;">
+          <tr><td colspan="2" class="br" style="border-top:1px solid #2a2a2a;font-size:0;line-height:0;padding-bottom:16px;">&nbsp;</td></tr>
+          <tr>
+            <td class="c-m" style="font-size:11px;letter-spacing:0.18em;color:#8a8a8a;padding-bottom:10px;">SUBTOTAL</td>
+            <td align="right" class="c-w" style="font-size:12px;letter-spacing:0.08em;color:#ffffff;padding-bottom:10px;">${rupees(itemsTotal)}</td>
+          </tr>
+          <tr>
+            <td class="c-m" style="font-size:11px;letter-spacing:0.18em;color:#8a8a8a;padding-bottom:16px;">SHIPPING (${methodLabel})</td>
+            <td align="right" class="c-w" style="font-size:12px;letter-spacing:0.08em;color:#ffffff;padding-bottom:16px;">${shippingPaid > 0 ? rupees(shippingPaid) : 'FREE'}</td>
+          </tr>
+          <tr><td colspan="2" class="br" style="border-top:1px solid #2a2a2a;font-size:0;line-height:0;padding-bottom:16px;">&nbsp;</td></tr>
+          <tr>
+            <td class="c-w" style="font-size:12px;letter-spacing:0.22em;color:#ffffff;">TOTAL</td>
+            <td align="right" class="c-w" style="font-size:15px;letter-spacing:0.08em;color:#ffffff;">${rupees(paid)}</td>
+          </tr>
+        </table>
+      </td></tr>
+${RULE}
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:32px 24px 0 24px;font-family:Helvetica,Arial,sans-serif;font-size:11px;letter-spacing:0.26em;color:#ffffff;">
+        SHIPPING TO
+      </td></tr>
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-m" style="background-color:#0a0a0a;padding:18px 24px 0 24px;font-family:Helvetica,Arial,sans-serif;font-size:11px;line-height:21px;letter-spacing:0.12em;color:#8a8a8a;text-transform:uppercase;">
+        ${addressLines.map((l) => esc(String(l))).join('<br>')}
+        ${user.email ? `<br><span style="text-transform:lowercase;">${esc(user.email)}</span>` : ''}
+      </td></tr>`;
 }
 
 /** A labelled block inside the shell's body — "ORDER SUMMARY", "DELIVERY". */
@@ -280,56 +381,23 @@ export async function sendOrderConfirmation({ order, user, cartLines, shippingAd
         addr.country || 'India',
     ].filter(part => part && String(part).trim());
     const addressLine = esc(addressParts.join(', '));
-    // Upper-case the parts, then escape. The other way round would rewrite an
-    // escaped "&amp;" in a street name as "&AMP;".
-    const addressLineUpper = esc(addressParts.join(', ').toUpperCase());
 
-    const method = (order.shipping_method || 'standard').toLowerCase();
-    const deliveryLabel = method === 'priority' ? 'PRIORITY' : 'STANDARD';
-    const estimate = DELIVERY_ESTIMATE[method] || DELIVERY_ESTIMATE.standard;
     const itemsTotal = cartLines.reduce((sum, l) => sum + l.price * l.quantity, 0);
     const paid = Number(order.total_amount) / 100;
     const shippingPaid = Math.max(0, paid - itemsTotal);
 
     const customerHtml = shell({
         title: `Order ${orderNo}`,
-        eyebrow: 'ORDER PLACED',
+        // No eyebrow: the design leads on the serif heading, with the status
+        // as a quiet line beneath it.
         heading: 'THANK YOU',
-        intro: `THANK YOU, ${esc(String(user.first_name || '').toUpperCase())}. YOUR ORDER HAS BEEN CONFIRMED.<br>
+        intro: `YOUR ORDER HAS BEEN CONFIRMED<br>
                 <span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
         isTest: Boolean(order.is_test),
-        cta: { label: 'VIEW ORDER', href: `${SITE_URL}/order-details` },
-        body: `${RULE}
-      <tr><td class="c-w" style="padding:32px 24px 0 24px;font-family:Helvetica,Arial,sans-serif;font-size:11px;letter-spacing:0.26em;color:#ffffff;">
-        ORDER SUMMARY
-      </td></tr>
-      <tr><td style="padding:24px 24px 0 24px;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-          ${customerItemsHtml}
-        </table>
-
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-family:Helvetica,Arial,sans-serif;">
-          <tr><td colspan="2" class="br" style="border-top:1px solid #2a2a2a;font-size:0;line-height:0;padding-bottom:16px;">&nbsp;</td></tr>
-          <tr>
-            <td class="c-m" style="font-size:11px;letter-spacing:0.18em;color:#8a8a8a;padding-bottom:10px;">SUBTOTAL</td>
-            <td align="right" class="c-w" style="font-size:12px;letter-spacing:0.08em;color:#ffffff;padding-bottom:10px;">${rupees(Math.max(0, paid - shippingPaid))}</td>
-          </tr>
-          <tr>
-            <td class="c-m" style="font-size:11px;letter-spacing:0.18em;color:#8a8a8a;padding-bottom:16px;">SHIPPING</td>
-            <td align="right" class="c-w" style="font-size:12px;letter-spacing:0.08em;color:#ffffff;padding-bottom:16px;">${shippingPaid > 0 ? rupees(shippingPaid) : 'FREE'}</td>
-          </tr>
-          <tr><td colspan="2" class="br" style="border-top:1px solid #2a2a2a;font-size:0;line-height:0;padding-bottom:16px;">&nbsp;</td></tr>
-          <tr>
-            <td class="c-w" style="font-size:12px;letter-spacing:0.22em;color:#ffffff;">TOTAL</td>
-            <td align="right" class="c-w" style="font-size:15px;letter-spacing:0.08em;color:#ffffff;">${rupees(paid)}</td>
-          </tr>
-        </table>
-      </td></tr>
-${section('SHIPPING TO', `<span class="c-w" style="color:#ffffff;">${esc(String(`${addr.firstName || user.first_name} ${addr.lastName || user.last_name}`).toUpperCase())}</span><br>
-        ${addressLineUpper}
-        ${addr.phone || user.phone ? `<br>${esc(addr.phone || user.phone)}` : ''}
-        ${user.email ? `<br><span style="text-transform:lowercase;">${esc(user.email)}</span>` : ''}`)}
-${section('DELIVERY', `<span class="c-w" style="color:#ffffff;">${deliveryLabel}</span><br>ESTIMATED ${estimate}`, 32)}`,
+        // Everything sits in the body because the design puts the link
+        // between the dated line and the summary, where the shell's own cta
+        // slot (which renders after the body) cannot reach.
+        body: `${deliveryRow(order)}${statusLinkRow()}${orderSummaryBlock({ cartLines, order, addr, user })}`,
     });
 
     const storeHtml = `
@@ -391,7 +459,8 @@ export async function sendShipmentNotice({ order, user, cartLines, tracking }) {
     const number = tracking?.trackingNumber;
     const url = tracking?.trackingUrl;
 
-    const itemRows = itemRowsHtml(cartLines);
+    let addr = {};
+    try { addr = JSON.parse(order.shipping_address || '{}'); } catch { /* best effort */ }
 
     // Only claim a carrier or a number when there is one. A shipping notice
     // with "undefined" where the tracking should be reads worse than one that
@@ -408,21 +477,18 @@ export async function sendShipmentNotice({ order, user, cartLines, tracking }) {
         subject: `Your MORBEI order #${orderNo} is on its way`,
         html: shell({
             title: `Order ${orderNo} shipped`,
-            eyebrow: 'SHIPPING UPDATE',
-            heading: 'ON ITS WAY',
-            intro: `HI ${esc(String(user.first_name || '').toUpperCase())}, YOUR ORDER HAS LEFT US.<br>
-                    <span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
+            heading: 'YOUR ORDER HAS BEEN SHIPPED',
+            intro: `<span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
             isTest: Boolean(order.is_test),
-            cta: url
-                ? { label: 'TRACK PARCEL', href: url }
-                : { label: 'VIEW ORDER', href: `${SITE_URL}/order-details` },
-            body: `${itemRows ? `      <tr><td class="c-w" style="padding:40px 24px 0 24px;font-family:Helvetica,Arial,sans-serif;font-size:11px;letter-spacing:0.26em;color:#ffffff;">
-        IN THIS PARCEL
-      </td></tr>
-      <tr><td style="padding:24px 24px 0 24px;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${itemRows}</table>
-      </td></tr>` : ''}
-${trackingRows ? section('TRACKING', trackingRows, itemRows ? 8 : 40) : ''}`,
+            // Tracking first, because on a shipping notice it is the thing
+            // being waited for; then the same summary the other two carry.
+            body: `${deliveryRow(order)}
+${url ? `
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:20px 24px 0 24px;">
+        <a href="${esc(url)}" class="c-w" style="font-family:Helvetica,Arial,sans-serif;font-size:10px;letter-spacing:0.18em;color:#ffffff;text-decoration:underline;">TRACK PARCEL</a>
+      </td></tr>` : statusLinkRow()}
+${trackingRows ? section('TRACKING', trackingRows, 34) : ''}
+${orderSummaryBlock({ cartLines, order, addr, user })}`,
         }),
     });
 }
@@ -439,7 +505,8 @@ export async function sendDeliveryNotice({ order, user, cartLines, returnWindowD
     if (!user?.email) return;
 
     const orderNo = order.shopify_order_number || order.id;
-    const itemRows = itemRowsHtml(cartLines);
+    let addr = {};
+    try { addr = JSON.parse(order.shipping_address || '{}'); } catch { /* best effort */ }
 
     await deliver({
         from: STORE_FROM,
@@ -448,21 +515,18 @@ export async function sendDeliveryNotice({ order, user, cartLines, returnWindowD
         subject: `Your MORBEI order #${orderNo} has been delivered`,
         html: shell({
             title: `Order ${orderNo} delivered`,
-            eyebrow: 'DELIVERED',
-            heading: 'IT HAS ARRIVED',
-            intro: `HI ${esc(String(user.first_name || '').toUpperCase())}, YOUR ORDER HAS BEEN DELIVERED.<br>
-                    <span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
+            heading: 'YOUR ORDER HAS BEEN DELIVERED!',
+            intro: `<span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
             isTest: Boolean(order.is_test),
-            cta: { label: 'START A RETURN', href: `${SITE_URL}/returns` },
-            body: `${itemRows ? `      <tr><td class="c-w" style="padding:40px 24px 0 24px;font-family:Helvetica,Arial,sans-serif;font-size:11px;letter-spacing:0.26em;color:#ffffff;">
-        WHAT ARRIVED
-      </td></tr>
-      <tr><td style="padding:24px 24px 0 24px;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${itemRows}</table>
-      </td></tr>` : ''}
+            // The returns window is kept, under the summary rather than in
+            // place of it. The designs do not show it, but this is the email
+            // that starts the seven-day clock, and a customer who cannot find
+            // out how long they have writes in instead.
+            body: `${orderSummaryBlock({ cartLines, order, addr, user })}
 ${section('RETURNS & EXCHANGES', `You have <span class="c-w" style="color:#ffffff;">${returnWindowDays} days</span> from today to request a return or
          an exchange. The piece should be unworn, with its tags and original
-         packaging intact.`, itemRows ? 8 : 40)}`,
+         packaging intact.`, 34)}`,
+            cta: { label: 'START A RETURN', href: `${SITE_URL}/returns`, style: 'link' },
         }),
     });
 }
@@ -674,9 +738,9 @@ export async function sendAccountWelcome({ email, firstName }) {
         subject: 'Welcome to MORBEI',
         html: shell({
             title: 'Welcome to MORBEI',
-            eyebrow: 'WELCOME',
-            heading: 'WELCOME TO MORBEI',
-            intro: name ? `We're glad you've joined us, ${esc(name)}.` : "We're glad you've joined us.",
+            // The design puts the name in the heading and drops the eyebrow.
+            heading: name ? `WELCOME ${esc(name.toUpperCase())}` : 'WELCOME TO MORBEI',
+            intro: "WE'RE GLAD YOU'VE FOUND YOUR WAY TO MORBEI!",
             body: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
                   style="margin-top:34px;">
     <tr><td style="height:34px;line-height:34px;font-size:0;">&nbsp;</td></tr>
@@ -687,12 +751,12 @@ export async function sendAccountWelcome({ email, firstName }) {
         + 'At MORBEI, we bring that feeling into everyday dressing with pieces that strike '
         + 'the perfect balance between statement and simplicity, making it easy to look put '
         + 'together and feel like yourself.')}
-    ${para("Now that you're here, you're all set to explore our collections, discover new "
-        + 'arrivals, save your favourite pieces to your wishlist and keep track of your orders.')}
+    ${para("Now that you've joined us, you're all set to explore our collections, discover "
+        + 'new arrivals, save your favourite pieces to your wishlist and keep track of your orders.')}
     ${offer ? para(`<strong class="c-w" style="color:#ffffff;">Use code ${esc(offer.code)} for `
         + `${esc(offer.label)}.</strong>`) : ''}
 </table>`,
-            cta: { label: 'SHOP NOW', href: `${SITE_URL}/shop/all` },
+            // No separate button: the design's SHOP NOW is on the photograph below.
             // Below the button on purpose. Gmail clips a long message and
             // hides the rest behind "View entire message", and a photograph
             // this size is what pushes it over — so the words and the link
@@ -705,10 +769,36 @@ export async function sendAccountWelcome({ email, firstName }) {
             // sending domain is a spam signal, and Resend flags it. The
             // picture is now a file in public/, so changing it is a commit
             // rather than an admin edit — the trade that was chosen.
-            media: `<a href="${SITE_URL}/shop/all" style="text-decoration:none;">
-                       <img src="${SITE_URL}/email-welcome.jpg" width="560" alt="MORBEI"
-                            style="display:block;width:100%;max-width:560px;height:auto;border:0;margin:0 auto;">
-                   </a>`,
+            // The designs centre an outlined SHOP NOW on the photograph, so
+            // the picture is a cell background rather than an <img>. That
+            // choice is what makes it safe: when the image is blocked — which
+            // is Gmail's default for a sender it does not know — the bgcolor
+            // shows through and a white-outlined button on near-black is
+            // still perfectly legible. The same button laid over an <img>
+            // would have nothing behind it.
+            //
+            // No VML fallback: Outlook's Word engine tiles the background
+            // attribute instead of covering with it, which is a worse crop
+            // rather than a broken layout, and almost nobody here reads on
+            // Outlook desktop.
+            media: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+                  style="width:100%;max-width:560px;margin:0 auto;">
+      <!-- 560x700 is the photograph's own 4:5, so cover crops nothing and
+           the whole figure stands as the design intends. The desktop mock
+           uses a landscape crop of the same shoot that is not in the file;
+           cropping this portrait to that ratio took her head off. -->
+      <tr><td align="center" height="700" bgcolor="#0a0a0a" class="bg-d"
+              background="${SITE_URL}/email-welcome.jpg"
+              style="height:700px;background-color:#0a0a0a;background-image:url('${SITE_URL}/email-welcome.jpg');
+                     background-size:cover;background-position:center;background-repeat:no-repeat;">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+          <tr><td align="center" class="br" style="border:1px solid #ffffff;padding:13px 38px;">
+            <a href="${SITE_URL}/shop/all" class="c-w" style="font-family:Helvetica,Arial,sans-serif;
+               font-size:10px;letter-spacing:0.22em;color:#ffffff;text-decoration:none;">SHOP NOW</a>
+          </td></tr>
+        </table>
+      </td></tr>
+    </table>`,
         }),
     });
 }
