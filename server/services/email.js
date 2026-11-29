@@ -12,6 +12,24 @@ const STORE_EMAIL = process.env.STORE_NOTIFICATION_EMAIL || FROM_ADDRESS;
 // STORE_EMAIL rather than imported from src/data/business.js, which the
 // backend cannot reach — the two are called out in each other's comments.
 const STORE_PHONE = process.env.STORE_PHONE || '+91 9952228533';
+
+/**
+ * The brand's two faces, as stacks an email client can actually resolve.
+ *
+ * The designs set Castoro Titling for headings and Avenir for everything
+ * else, which is what src/index.css uses on the site. Neither can be relied
+ * on in mail: Gmail strips @font-face outright, so a webfont reaches Apple
+ * Mail and nothing else.
+ *
+ * So each stack names the real face first and degrades on its own terms.
+ * Avenir ships with macOS and iOS, so Apple readers — most of this
+ * audience — get the real thing with no download at all; everyone else
+ * lands on Helvetica, which is what Avenir was drawn against. Castoro
+ * Titling is served from our domain for the clients that will take it, with
+ * Georgia behind it: also a high-contrast serif, and present everywhere.
+ */
+const FONT_SERIF = "'Castoro Titling',Georgia,'Times New Roman',serif";
+const FONT_SANS = "Avenir,'Avenir Next',Helvetica,Arial,sans-serif";
 const STORE_FROM = `"MORBEI" <${FROM_ADDRESS}>`;
 
 // User-supplied strings go into HTML emails — escape them so a crafted
@@ -111,14 +129,14 @@ function deliveryByDate(order) {
 
 /** The dated line, at the size the designs give it. */
 const deliveryRow = (order) => `
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:34px 24px 0 24px;font-family:Helvetica,Arial,sans-serif;font-size:14px;letter-spacing:0.14em;color:#ffffff;">
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:34px 24px 0 24px;font-family:${FONT_SANS};font-size:14px;letter-spacing:0.14em;color:#ffffff;">
         ESTIMATED DELIVERY BY ${deliveryByDate(order)}
       </td></tr>`;
 
 /** The underlined link the order designs use in place of a filled button. */
 const statusLinkRow = () => `
       <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:20px 24px 0 24px;">
-        <a href="${SITE_URL}/order-details" class="c-w" style="font-family:Helvetica,Arial,sans-serif;font-size:10px;letter-spacing:0.18em;color:#ffffff;text-decoration:underline;">CHECK ORDER STATUS</a>
+        <a href="${SITE_URL}/order-details" class="c-w" style="font-family:${FONT_SANS};font-size:10px;letter-spacing:0.18em;color:#ffffff;text-decoration:underline;">CHECK ORDER STATUS</a>
       </td></tr>`;
 
 /** Variant options as one line: "IVORY / M". */
@@ -145,12 +163,12 @@ function itemRowsHtml(cartLines, { showPrice = false } = {}) {
             <td width="72" valign="top" style="padding:0 16px 24px 0;">
                 ${img ? `<img src="${esc(img)}" width="72" alt="" style="display:block;width:72px;height:auto;border:0;">` : ''}
             </td>
-            <td valign="top" style="padding:0 0 24px 0;font-family:Helvetica,Arial,sans-serif;">
+            <td valign="top" style="padding:0 0 24px 0;font-family:${FONT_SANS};">
                 <div class="c-w" style="font-size:13px;letter-spacing:0.12em;color:#ffffff;text-transform:uppercase;">${esc(l.title)}</div>
                 ${options ? `<div class="c-m" style="font-size:11px;letter-spacing:0.12em;color:#8a8a8a;text-transform:uppercase;padding-top:6px;">${esc(options)}</div>` : ''}
                 <div class="c-m" style="font-size:11px;letter-spacing:0.12em;color:#8a8a8a;padding-top:6px;">QTY ${Number(l.quantity)}</div>
             </td>
-            ${showPrice ? `<td valign="top" align="right" class="c-w" style="padding:0 0 24px 0;font-family:Helvetica,Arial,sans-serif;font-size:13px;letter-spacing:0.08em;color:#ffffff;white-space:nowrap;">
+            ${showPrice ? `<td valign="top" align="right" class="c-w" style="padding:0 0 24px 0;font-family:${FONT_SANS};font-size:13px;letter-spacing:0.08em;color:#ffffff;white-space:nowrap;">
                 ${rupees(l.price * l.quantity)}
             </td>` : ''}
         </tr>`;
@@ -182,6 +200,15 @@ function shell({ title, eyebrow, heading, intro = '', body = '', cta, media = ''
 <meta name="supported-color-schemes" content="dark">
 <title>${esc(String(title || heading))}</title>
 <style>
+  /* Apple Mail and a few others will fetch this; Gmail strips @font-face
+     and falls through the stack to Georgia. Served from our own domain,
+     like the logo and the welcome photograph. */
+  @font-face {
+    font-family: 'Castoro Titling';
+    font-style: normal;
+    font-weight: 400;
+    src: url('${SITE_URL}/fonts/CastoroTitling-Regular.ttf') format('truetype');
+  }
   :root { color-scheme: dark; supported-color-schemes: dark; }
   /* Gmail's dark-mode pass rewrites colours and stamps data-ogsc (text) or
      data-ogsb (background) on whatever it changed, holding the original.
@@ -225,22 +252,22 @@ function shell({ title, eyebrow, heading, intro = '', body = '', cta, media = ''
 
       <tr><td align="center" style="padding:40px 24px 44px 24px;">
         <img src="${SITE_URL}/email-logo.png" width="200" alt="MORBEI" class="c-w"
-             style="display:block;width:200px;max-width:60%;height:auto;border:0;margin:0 auto;color:#ffffff;font-family:Helvetica,Arial,sans-serif;font-size:18px;letter-spacing:0.42em;">
+             style="display:block;width:200px;max-width:60%;height:auto;border:0;margin:0 auto;color:#ffffff;font-family:${FONT_SANS};font-size:18px;letter-spacing:0.42em;">
       </td></tr>
 ${isTest ? `
       <tr><td align="center" style="padding:0 24px 24px 24px;">
-        <div class="c-a br" style="border:1px solid #d08a28;color:#d08a28;font-family:Helvetica,Arial,sans-serif;font-size:11px;letter-spacing:0.2em;padding:8px 0;">TEST ORDER — CHARGED RS. 1</div>
+        <div class="c-a br" style="border:1px solid #d08a28;color:#d08a28;font-family:${FONT_SANS};font-size:11px;letter-spacing:0.2em;padding:8px 0;">TEST ORDER — CHARGED RS. 1</div>
       </td></tr>` : ''}
 ${eyebrow ? `
-      <tr><td align="center" class="c-m" style="padding:0 24px;font-family:Helvetica,Arial,sans-serif;font-size:10px;letter-spacing:0.3em;color:#8a8a8a;">
+      <tr><td align="center" class="c-m" style="padding:0 24px;font-family:${FONT_SANS};font-size:10px;letter-spacing:0.3em;color:#8a8a8a;">
         ${esc(eyebrow)}
       </td></tr>` : ''}
 ${heading ? `
-      <tr><td align="center" class="c-w" style="padding:14px 24px 0 24px;font-family:Georgia,'Times New Roman',serif;font-size:${headingSize}px;letter-spacing:0.14em;color:#ffffff;">
+      <tr><td align="center" class="c-w" style="padding:14px 24px 0 24px;font-family:${FONT_SERIF};font-size:${headingSize}px;letter-spacing:0.14em;color:#ffffff;">
         ${esc(heading)}
       </td></tr>` : ''}
 ${intro ? `
-      <tr><td align="center" class="c-m" style="padding:20px 24px 0 24px;font-family:Helvetica,Arial,sans-serif;font-size:12px;line-height:22px;letter-spacing:0.08em;color:#8a8a8a;">
+      <tr><td align="center" class="c-m" style="padding:20px 24px 0 24px;font-family:${FONT_SANS};font-size:12px;line-height:22px;letter-spacing:0.08em;color:#8a8a8a;">
         ${intro}
       </td></tr>` : ''}
 
@@ -248,12 +275,12 @@ ${body}
 
 ${cta ? (cta.style === 'link' ? `
       <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:22px 24px 0 24px;">
-        <a href="${esc(cta.href)}" class="c-w" style="font-family:Helvetica,Arial,sans-serif;font-size:10px;letter-spacing:0.18em;color:#ffffff;text-decoration:underline;">${esc(cta.label)}</a>
+        <a href="${esc(cta.href)}" class="c-w" style="font-family:${FONT_SANS};font-size:10px;letter-spacing:0.18em;color:#ffffff;text-decoration:underline;">${esc(cta.label)}</a>
       </td></tr>` : `
       <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:44px 24px 0 24px;">
         <table role="presentation" cellpadding="0" cellspacing="0" border="0">
           <tr><td bgcolor="#ffffff" class="bg-w" style="background-color:#ffffff;padding:16px 44px;">
-            <a href="${esc(cta.href)}" class="c-k" style="font-family:Helvetica,Arial,sans-serif;font-size:11px;letter-spacing:0.26em;color:#0a0a0a;text-decoration:none;">${esc(cta.label)}</a>
+            <a href="${esc(cta.href)}" class="c-k" style="font-family:${FONT_SANS};font-size:11px;letter-spacing:0.26em;color:#0a0a0a;text-decoration:none;">${esc(cta.label)}</a>
           </td></tr>
         </table>
       </td></tr>`) : ''}
@@ -263,12 +290,12 @@ ${media ? `
         ${media}
       </td></tr>` : ''}
 
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-f" style="background-color:#0a0a0a;padding:44px 24px 10px 24px;font-family:Helvetica,Arial,sans-serif;font-size:10px;line-height:19px;letter-spacing:0.14em;color:#6a6a6a;">
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-f" style="background-color:#0a0a0a;padding:44px 24px 10px 24px;font-family:${FONT_SANS};font-size:10px;line-height:19px;letter-spacing:0.14em;color:#6a6a6a;">
         FOR QUERIES OR CUSTOMER SUPPORT CONTACT<br>
         <a href="mailto:${esc(STORE_EMAIL)}" class="c-f" style="color:#6a6a6a;text-decoration:none;">${esc(STORE_EMAIL.toUpperCase())}</a><br>
         ${esc(STORE_PHONE)}
       </td></tr>
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-c" style="background-color:#0a0a0a;padding:18px 24px 44px 24px;font-family:Helvetica,Arial,sans-serif;font-size:10px;letter-spacing:0.16em;color:#4a4a4a;">
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-c" style="background-color:#0a0a0a;padding:18px 24px 44px 24px;font-family:${FONT_SANS};font-size:10px;letter-spacing:0.16em;color:#4a4a4a;">
         © ${new Date().getFullYear()} MORBEI. ALL RIGHTS RESERVED.${footerNote ? `<br><br>${footerNote}` : ''}
       </td></tr>
 
@@ -304,7 +331,7 @@ function orderSummaryBlock({ cartLines, order, addr = {}, user = {} }) {
     ].filter((l) => l && String(l).trim());
 
     return `${RULE}
-      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:32px 24px 0 24px;font-family:Helvetica,Arial,sans-serif;font-size:11px;letter-spacing:0.26em;color:#ffffff;">
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:32px 24px 0 24px;font-family:${FONT_SANS};font-size:11px;letter-spacing:0.26em;color:#ffffff;">
         ORDER SUMMARY
       </td></tr>
       <tr><td bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:24px 24px 0 24px;">
@@ -312,7 +339,7 @@ function orderSummaryBlock({ cartLines, order, addr = {}, user = {} }) {
           ${itemRowsHtml(cartLines, { showPrice: true })}
         </table>
 
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-family:Helvetica,Arial,sans-serif;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-family:${FONT_SANS};">
           <tr><td colspan="2" class="br" style="border-top:1px solid #2a2a2a;font-size:0;line-height:0;padding-bottom:16px;">&nbsp;</td></tr>
           <tr>
             <td class="c-m" style="font-size:11px;letter-spacing:0.18em;color:#8a8a8a;padding-bottom:10px;">SUBTOTAL</td>
@@ -330,10 +357,10 @@ function orderSummaryBlock({ cartLines, order, addr = {}, user = {} }) {
         </table>
       </td></tr>
 ${RULE}
-      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:32px 24px 0 24px;font-family:Helvetica,Arial,sans-serif;font-size:11px;letter-spacing:0.26em;color:#ffffff;">
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:32px 24px 0 24px;font-family:${FONT_SANS};font-size:11px;letter-spacing:0.26em;color:#ffffff;">
         SHIPPING TO
       </td></tr>
-      <tr><td bgcolor="#0a0a0a" class="bg-d c-m" style="background-color:#0a0a0a;padding:18px 24px 0 24px;font-family:Helvetica,Arial,sans-serif;font-size:11px;line-height:21px;letter-spacing:0.12em;color:#8a8a8a;text-transform:uppercase;">
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-m" style="background-color:#0a0a0a;padding:18px 24px 0 24px;font-family:${FONT_SANS};font-size:11px;line-height:21px;letter-spacing:0.12em;color:#8a8a8a;text-transform:uppercase;">
         ${addressLines.map((l) => esc(String(l))).join('<br>')}
         ${user.email ? `<br><span style="text-transform:lowercase;">${esc(user.email)}</span>` : ''}
       </td></tr>`;
@@ -341,10 +368,10 @@ ${RULE}
 
 /** A labelled block inside the shell's body — "ORDER SUMMARY", "DELIVERY". */
 function section(label, html, topPadding = 40) {
-    return `      <tr><td class="c-w" style="padding:${topPadding}px 24px 0 24px;font-family:Helvetica,Arial,sans-serif;font-size:11px;letter-spacing:0.26em;color:#ffffff;">
+    return `      <tr><td class="c-w" style="padding:${topPadding}px 24px 0 24px;font-family:${FONT_SANS};font-size:11px;letter-spacing:0.26em;color:#ffffff;">
         ${esc(label)}
       </td></tr>
-      <tr><td class="c-m" style="padding:18px 24px 0 24px;font-family:Helvetica,Arial,sans-serif;font-size:12px;line-height:22px;letter-spacing:0.1em;color:#8a8a8a;">
+      <tr><td class="c-m" style="padding:18px 24px 0 24px;font-family:${FONT_SANS};font-size:12px;line-height:22px;letter-spacing:0.1em;color:#8a8a8a;">
         ${html}
       </td></tr>`;
 }
@@ -485,7 +512,7 @@ export async function sendShipmentNotice({ order, user, cartLines, tracking }) {
             body: `${deliveryRow(order)}
 ${url ? `
       <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:20px 24px 0 24px;">
-        <a href="${esc(url)}" class="c-w" style="font-family:Helvetica,Arial,sans-serif;font-size:10px;letter-spacing:0.18em;color:#ffffff;text-decoration:underline;">TRACK PARCEL</a>
+        <a href="${esc(url)}" class="c-w" style="font-family:${FONT_SANS};font-size:10px;letter-spacing:0.18em;color:#ffffff;text-decoration:underline;">TRACK PARCEL</a>
       </td></tr>` : statusLinkRow()}
 ${trackingRows ? section('TRACKING', trackingRows, 34) : ''}
 ${orderSummaryBlock({ cartLines, order, addr, user })}`,
@@ -727,10 +754,11 @@ export async function sendAccountWelcome({ email, firstName }) {
 
     // 28px between paragraphs, and a spacer row above the first — Outlook's
     // Word engine ignores margins on a table, so the gap has to be a row.
+    // 10px uppercase oblique with 1px tracking, as the designs set it.
     const para = (text) => `<tr><td style="padding:0 8px 28px;">
-        <p class="c-m" style="margin:0;color:#8a8a8a;font-family:Helvetica,Arial,sans-serif;
-                  font-size:13px;line-height:22px;letter-spacing:0.5px;text-align:center;
-                  font-style:italic;">${text}</p></td></tr>`;
+        <p class="c-m" style="margin:0;color:#8a8a8a;font-family:${FONT_SANS};
+                  font-size:10px;line-height:20px;letter-spacing:1px;text-align:center;
+                  font-style:italic;text-transform:uppercase;">${text}</p></td></tr>`;
 
     await deliver({
         from: STORE_FROM,
@@ -793,7 +821,7 @@ export async function sendAccountWelcome({ email, firstName }) {
                      background-size:cover;background-position:center;background-repeat:no-repeat;">
         <table role="presentation" cellpadding="0" cellspacing="0" border="0">
           <tr><td align="center" class="br" style="border:1px solid #ffffff;padding:13px 38px;">
-            <a href="${SITE_URL}/shop/all" class="c-w" style="font-family:Helvetica,Arial,sans-serif;
+            <a href="${SITE_URL}/shop/all" class="c-w" style="font-family:${FONT_SANS};
                font-size:10px;letter-spacing:0.22em;color:#ffffff;text-decoration:none;">SHOP NOW</a>
           </td></tr>
         </table>
