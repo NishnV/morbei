@@ -152,12 +152,16 @@ const OrderDetails = () => {
                                             </div>
                                         ))}
                                     </div>
+                                    {/* RETURN / EXCHANGE goes straight to the form. It used to
+                                        land on the policy page, leaving the customer to find the
+                                        form from there — and that page now tells them this button
+                                        takes them to it. */}
                                     {order.status === 'cancelled' ? (
                                         <span className="order-item-sub" style={{ color: '#ff4444' }}>
                                             CANCELLED{order.refundId ? ' · REFUNDED' : ''}
                                         </span>
                                     ) : canReturn(order) ? (
-                                        <Link to="/returns" className="cancel-order-btn return-exchange-btn">RETURN / EXCHANGE</Link>
+                                        <Link to="/returns/request" className="cancel-order-btn return-exchange-btn">RETURN / EXCHANGE</Link>
                                     ) : statusIdx === 0 ? (
                                         <button className="cancel-order-btn" onClick={handleCancel}>CANCEL</button>
                                     ) : null}

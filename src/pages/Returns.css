@@ -93,3 +93,24 @@
     text-decoration: underline;
     text-underline-offset: 3px;
 }
+
+/* The numbered steps. A list rather than paragraphs beginning "1." so the
+   wrapped lines hang under the text instead of under the number, which is
+   how the design sets them — and so screen readers announce the count. */
+.re-list {
+    margin: 0 0 0.75rem;
+    padding-left: 2.25rem;
+    font-size: 10px;
+    line-height: 25px;
+    letter-spacing: 1px;
+    opacity: 0.85;
+}
+
+.re-list li {
+    padding-left: 0.35rem;
+    margin-bottom: 0.35rem;
+}
+
+.re-list li:last-child {
+    margin-bottom: 0;
+}

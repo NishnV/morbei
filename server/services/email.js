@@ -394,8 +394,6 @@ export async function sendOrderConfirmation({ order, user, cartLines, shippingAd
         </tr>`;
     }).join('');
 
-    const customerItemsHtml = itemRowsHtml(cartLines, { showPrice: true });
-
     const totalAmount = (Number(order.total_amount) / 100).toFixed(2);
     const orderNo = order.shopify_order_number || order.id;
     const addr = shippingAddress;
@@ -409,9 +407,6 @@ export async function sendOrderConfirmation({ order, user, cartLines, shippingAd
     ].filter(part => part && String(part).trim());
     const addressLine = esc(addressParts.join(', '));
 
-    const itemsTotal = cartLines.reduce((sum, l) => sum + l.price * l.quantity, 0);
-    const paid = Number(order.total_amount) / 100;
-    const shippingPaid = Math.max(0, paid - itemsTotal);
 
     const customerHtml = shell({
         title: `Order ${orderNo}`,

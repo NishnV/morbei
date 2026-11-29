@@ -26,14 +26,29 @@ const Returns = () => {
 
             <section className="re-section">
                 <h2 className="re-section-title">How to Request a Return or Exchange</h2>
+                <p className="re-body">To request a return or exchange:</p>
+                <ol className="re-list">
+                    <li>
+                        Go to your profile, navigate to track orders, and click the return
+                        button next to the product you wish to return or exchange.
+                    </li>
+                    <li>
+                        You will be redirected to the{' '}
+                        <Link className="re-link" to="/returns/request">returns &amp; exchanges page</Link>,
+                        where you can provide the required details and submit your request.
+                        Our team will review your request and process it within 24 hours.
+                    </li>
+                    <li>
+                        Once approved, we will arrange a pickup. After receiving and
+                        inspecting the returned product, we will initiate your refund or
+                        process your exchange accordingly.
+                    </li>
+                </ol>
                 <p className="re-body">
-                    The quickest way is the <Link className="re-link" to="/returns/request">return request form</Link> —
-                    it finds your order and sends the request straight to our team.
+                    No account? You can also reach the{' '}
+                    <Link className="re-link" to="/returns/request">form</Link> directly and
+                    find your order with its number and the email you ordered with.
                 </p>
-                <p className="re-body">Or, to request a return or exchange by email:</p>
-                <p className="re-body">1. Contact us within 7 days of delivery via:<br />Email: info@morbei.com</p>
-                <p className="re-body">2. Share your order number and the reason for the return or exchange.</p>
-                <p className="re-body">3. If approved, we'll provide the next steps for returning your item.</p>
             </section>
 
             <section className="re-section">
