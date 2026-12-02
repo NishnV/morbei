@@ -19,6 +19,18 @@
  */
 export function recipientFor(user, order) {
     if (!user) return user;
+    // A row fetched with a column list that omits `email` cannot carry an
+    // override, and looks identical here to one that simply has none. That
+    // is not a theoretical distinction: it is how a corrected address was
+    // ignored and a delivery notice bounced. Say so rather than quietly
+    // addressing the account.
+    if (order && !('email' in order)) {
+        console.warn(
+            'recipientFor was handed an order row without an email column, so any '
+            + 'corrected address on it was ignored. Add email to that SELECT.'
+        );
+        return user;
+    }
     if (!order?.email) return user;
     // A copy: the caller's user row is also used for the name, and nothing
     // downstream should see a mutated record it did not ask for.

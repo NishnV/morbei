@@ -365,7 +365,14 @@ router.post('/orders/:id/delivered', async (req, res) => {
 
     try {
         const order = await get(
-            `SELECT id, user_id, items, is_test, shopify_order_id, shopify_order_number, status, delivered_at
+            // email included deliberately: recipientFor reads it to honour an
+            // address corrected on this order. Left out of this list, it came
+            // back undefined, the override was silently skipped, and order
+            // #1016's delivery notice went to the typo it had been corrected
+            // away from — and bounced. The shipment notice beside it went to
+            // the right address, because that handler selects *.
+            `SELECT id, user_id, email, items, is_test, shopify_order_id,
+                    shopify_order_number, status, delivered_at
                FROM orders WHERE id = $1`,
             [id]
         );
