@@ -364,18 +364,21 @@ router.post('/orders/:id/delivered', async (req, res) => {
     if (!Number.isFinite(id)) return res.status(400).json({ error: 'Bad id' });
 
     try {
-        const order = await get(
-            // email included deliberately: recipientFor reads it to honour an
-            // address corrected on this order. Left out of this list, it came
-            // back undefined, the override was silently skipped, and order
-            // #1016's delivery notice went to the typo it had been corrected
-            // away from — and bounced. The shipment notice beside it went to
-            // the right address, because that handler selects *.
-            `SELECT id, user_id, email, items, is_test, shopify_order_id,
-                    shopify_order_number, status, delivered_at
-               FROM orders WHERE id = $1`,
-            [id]
-        );
+        // SELECT *, like every sibling handler. The narrow column list this
+        // replaces cost two separate production bugs, both silent: it left
+        // out `email`, so order #1016's delivery notice went to the typo it
+        // had been corrected away from and bounced; then it left out
+        // `total_amount`, `shipping_method` and `shipping_address`, so order
+        // #1022's customer was told his delivered dress had cost RS. 0 and
+        // shipped to an address with no street or pincode.
+        //
+        // The list was never a performance choice — the row is fetched by
+        // primary key either way. It was an attempt to be explicit about a
+        // dependency that lives in a template two modules away, and it
+        // failed at that twice, because nothing connects the two: an omitted
+        // column reads as undefined, which is indistinguishable from a
+        // column that is genuinely empty.
+        const order = await get('SELECT * FROM orders WHERE id = $1', [id]);
         if (!order) return res.status(404).json({ error: 'Not found' });
         if (order.status === 'cancelled') return res.status(409).json({ error: 'This order was cancelled.' });
         if (order.delivered_at) return res.status(409).json({ error: 'Already marked delivered.' });

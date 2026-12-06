@@ -1,5 +1,6 @@
 import { deliver } from './mailer.js';
 import { welcomeOffer } from './discount.js';
+import { notifySlackError } from './slack.js';
 
 // Which transport carries these, and why it is an HTTPS API rather than
 // SMTP, is explained in mailer.js. Templates below never need to know.
@@ -316,8 +317,31 @@ ${media ? `
  * one nobody re-read.
  */
 function orderSummaryBlock({ cartLines, order, addr = {}, user = {} }) {
-    const paid = Number(order.total_amount) / 100;
     const itemsTotal = (cartLines || []).reduce((sum, l) => sum + l.price * l.quantity, 0);
+
+    // A total that is not a number must never reach rupees(), because
+    // rupees() renders it as "RS. 0" — Number(NaN || 0) is 0, NaN being
+    // falsy. That is the worst possible failure here: not a visible error a
+    // customer would query, but a plausible receipt telling someone the
+    // dress they paid 5,770 for was free. It shipped exactly once, on order
+    // #1022, and nothing caught it because every layer did something
+    // reasonable with the value it was handed.
+    //
+    // So the arithmetic is checked rather than trusted. The fallback is the
+    // sum of the lines actually printed above, which is right whenever
+    // shipping was free — the usual case — and is in any event the number
+    // this email already shows as SUBTOTAL, so the two cannot contradict
+    // each other in front of a customer.
+    const rawPaid = Number(order.total_amount) / 100;
+    const paid = Number.isFinite(rawPaid) ? rawPaid : itemsTotal;
+    if (!Number.isFinite(rawPaid)) {
+        const message = `Order ${order.id ?? '?'} reached an email template without a usable `
+            + `total_amount (got ${JSON.stringify(order.total_amount)}). The summary fell back `
+            + 'to the sum of its lines. Whatever loaded this row is not selecting the column.';
+        console.error(message);
+        notifySlackError('Order email built without a total', new Error(message)).catch(() => {});
+    }
+
     const shippingPaid = Math.max(0, paid - itemsTotal);
     const method = (order.shipping_method || 'standard').toLowerCase();
     const methodLabel = method === 'priority' ? 'PRIORITY' : 'STANDARD';
