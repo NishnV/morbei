@@ -132,8 +132,15 @@ const SHIPPED_LOOK_BACK_DAYS = 30;
  */
 export async function notifyShippedOrders() {
     const pending = await all(
-        `SELECT id, user_id, shopify_order_id, shopify_order_number, items, is_test
-           FROM orders
+        // SELECT *, not a column list. The shipment notice reads
+        // total_amount, shipping_method, shipping_address and created_at
+        // off this row, none of which a list naming six columns supplied —
+        // so this path would have sent a receipt reading TOTAL RS. 0, with
+        // no street address and a delivery date counted from the wrong day.
+        // That is the bug that reached order #1022 by the other route; this
+        // is the same one, found by checking every caller rather than
+        // waiting for a second customer to receive it.
+        `SELECT * FROM orders
           WHERE status = 'paid'
             AND shopify_order_id IS NOT NULL
             AND shipped_email_at IS NULL
