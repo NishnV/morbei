@@ -928,11 +928,30 @@ router.post('/returns/:id', async (req, res) => {
 
                 try {
                     await run(
+                        // email and guest_session_id are copied along with the
+                        // rest, and are easy to leave out because nothing
+                        // about a replacement obviously depends on them.
+                        //
+                        // email is the parent's corrected address. Without it
+                        // the replacement falls back to the account address —
+                        // which, for the one customer this has happened to, is
+                        // the typo the correction exists to route around. The
+                        // exchange would have been announced into the void
+                        // that the original order was rescued from.
+                        //
+                        // guest_session_id is how a guest's order list is
+                        // scoped: those queries filter on it, and NULL matches
+                        // nothing. A guest who exchanged an item would never
+                        // have seen the replacement in their orders, could not
+                        // have tracked it, and could not have returned it if it
+                        // arrived damaged.
                         `INSERT INTO orders (user_id, total_amount, status, shipping_method, shipping_address,
                                              items, shopify_order_id, shopify_order_number,
-                                             razorpay_payment_id, replacement_for_order_id, is_test)
+                                             razorpay_payment_id, replacement_for_order_id, is_test,
+                                             email, guest_session_id)
                          SELECT user_id, 0, 'paid', shipping_method, shipping_address,
-                                $1, $2, $3, razorpay_payment_id, id, is_test
+                                $1, $2, $3, razorpay_payment_id, id, is_test,
+                                email, guest_session_id
                            FROM orders WHERE id = $4`,
                         [
                             JSON.stringify([{
