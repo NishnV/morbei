@@ -125,11 +125,10 @@ const Shipping = () => {
                     We take great care in packaging every order. If your package arrives damaged,
                     please record a complete unboxing video before opening the package, take clear
                     photographs of the outer packaging and affected items, and contact MORBEI
-                    within 48 hours of delivery with your order number and supporting evidence.
-                    Claims submitted without sufficient documentation or after the specified
-                    timeframe may not be eligible for review. Each case will be evaluated
-                    individually, and where appropriate, MORBEI will provide a suitable resolution
-                    in accordance with our Returns and Exchange policy.
+                    with your order number and supporting evidence. Claims submitted without
+                    sufficient documentation may not be eligible for review. Each case will be
+                    evaluated individually, and where appropriate, MORBEI will provide a suitable
+                    resolution in accordance with our Returns and Exchange policy.
                 </p>
             </section>
 

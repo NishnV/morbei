@@ -53,9 +53,9 @@ const FAQS = [
     },
     {
         question: 'WHAT SHOULD I DO IF MY ORDER ARRIVES DAMAGED OR I RECEIVE THE WRONG ITEM?',
-        answer: 'If you receive a damaged, defective, or incorrect item, please contact us within '
-            + '48 hours of delivery with clear photos or an unboxing video. We will resolve the '
-            + 'issue by offering a replacement or refund after verification.',
+        answer: 'If you receive a damaged, defective, or incorrect item, please contact us with '
+            + 'clear photos or an unboxing video. We will resolve the issue by offering a '
+            + 'replacement or refund after verification.',
     },
     {
         question: 'CAN I CHANGE OR CANCEL MY ORDER AFTER PLACING IT?',
