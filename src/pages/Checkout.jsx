@@ -654,7 +654,16 @@ const Checkout = () => {
     // in handlePayment is what catches it if they ever stop.
     const shippingRupees = delivery.priceRupees || 0;
     const grandTotalRupees = itemsTotalRupees + shippingRupees;
-    const totalFormatted = cost?.totalAmount ? formatPrice(String(grandTotalRupees)) : '—';
+    // formatPrice takes a Shopify MoneyV2 object, not a number. Handed a
+    // string it reads `.amount` off it, finds nothing, and returns '' — so
+    // TOTAL and SHIPPING rendered as empty space on the payment step while
+    // SUBTOTAL, which is passed the real object, rendered fine. A shopper saw
+    // a labelled total with no figure beside it, immediately before paying.
+    const money = (rupees) => ({
+        amount: String(rupees),
+        currencyCode: cost?.totalAmount?.currencyCode || 'INR',
+    });
+    const totalFormatted = cost?.totalAmount ? formatPrice(money(grandTotalRupees)) : '—';
     const estStart = new Date(); estStart.setDate(estStart.getDate() + delivery.minDays);
     const estEnd = new Date(); estEnd.setDate(estEnd.getDate() + delivery.maxDays);
     const fmt = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase();
@@ -871,7 +880,7 @@ const Checkout = () => {
                                                         </div>
                                                         <div>
                                                             <dt>SHIPPING</dt>
-                                                            <dd>{shippingRupees > 0 ? formatPrice(String(shippingRupees)) : 'FREE'}</dd>
+                                                            <dd>{shippingRupees > 0 ? formatPrice(money(shippingRupees)) : 'FREE'}</dd>
                                                         </div>
                                                         <div className="pay-summary-total">
                                                             <dt>TOTAL</dt>

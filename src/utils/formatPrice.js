@@ -12,7 +12,26 @@
  * @returns {string} Formatted price string (e.g., "₹5,000.00" or "RS. 5000")
  */
 export function formatPrice(money) {
-  if (!money || !money.amount) return '';
+  // `!money.amount` rejected a legitimate zero as well as a missing value, so
+  // a free line or a nil shipping charge rendered as blank space rather than
+  // as RS. 0. Test for absence, not for falsiness.
+  if (money === null || money === undefined) return '';
+
+  // Handed something that is not a MoneyV2 — a number or a string, which is
+  // the natural mistake — this used to return '' and the caller rendered
+  // nothing at all. An empty string beside a TOTAL label looks like a layout
+  // bug rather than a programming error, so it survived review and shipped.
+  // Say so instead of disappearing.
+  if (typeof money !== 'object') {
+    console.error(
+      'formatPrice expects a MoneyV2 object such as { amount, currencyCode }, but got '
+      + `${typeof money} ${JSON.stringify(money)}. Returning an empty string, which will `
+      + 'render as a missing price.'
+    );
+    return '';
+  }
+
+  if (money.amount === null || money.amount === undefined || money.amount === '') return '';
 
   const amount = parseFloat(money.amount);
   const currencyCode = money.currencyCode || 'INR';
