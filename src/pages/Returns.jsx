@@ -64,15 +64,6 @@ const Returns = () => {
             </section>
 
             <section className="re-section">
-                <h2 className="re-section-title">Damaged or Incorrect Items</h2>
-                <p className="re-body">
-                    If you receive a damaged, defective, or incorrect item, please contact us
-                    within 48 hours of delivery with clear photos or an unboxing video. We will
-                    resolve the issue by offering a replacement or refund after verification.
-                </p>
-            </section>
-
-            <section className="re-section">
                 <h2 className="re-section-title">Cancellation Policy</h2>
                 <p className="re-body">
                     Orders can be cancelled only before they are shipped. Once an order has been
