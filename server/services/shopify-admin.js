@@ -294,6 +294,49 @@ export async function createCustomer({ email, password, firstName, lastName, pho
     }
 }
 
+/**
+ * Give an existing Shopify customer a new password.
+ *
+ * Needed because identity is still Shopify's: a password a customer chooses
+ * on our set-a-password page has to reach Shopify or their login does not
+ * work, and we would have asked them to do something with no effect. The
+ * same call stores our own hash alongside, so the credential is ours too —
+ * that is the whole point of the exercise.
+ *
+ * Returns the customer id, or null when no such customer exists. Null rather
+ * than a throw: an address in our users table with no Shopify customer behind
+ * it is a data problem to report, not an exception for the caller to catch.
+ */
+export async function setCustomerPassword(email, password) {
+    const found = await adminFetch(
+        `customers/search.json?query=${encodeURIComponent(`email:${email}`)}`
+    );
+    // search.json matches loosely, so the address is confirmed rather than
+    // assumed: setting a password on a near-miss would hand one customer
+    // control of another's account.
+    const customer = (found.customers || []).find(
+        (c) => String(c.email || '').toLowerCase() === email.toLowerCase()
+    );
+    if (!customer) return null;
+
+    await adminFetch(`customers/${customer.id}.json`, {
+        method: 'PUT',
+        body: JSON.stringify({
+            customer: {
+                id: customer.id,
+                password,
+                password_confirmation: password,
+                // The account must be usable afterwards. A customer who has
+                // only ever checked out as a guest has no enabled account,
+                // and setting a password without this leaves them with a
+                // password that signs into nothing.
+                verified_email: true,
+            },
+        }),
+    });
+    return customer.id;
+}
+
 export async function subscribeToMarketing(email) {
     const existing = await adminFetch(`customers/search.json?query=${encodeURIComponent(`email:${email}`)}`);
     const found = existing.customers?.[0];

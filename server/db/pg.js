@@ -125,6 +125,24 @@ export async function initDB() {
         ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;
         ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash_set_at TIMESTAMPTZ;
 
+        -- One-time links for the set-a-password email.
+        --
+        -- The token is stored hashed, for the same reason the password is:
+        -- a copy of this table should not be a set of working links into
+        -- customer accounts. Single use, because a link that still works
+        -- after the password is set is a standing key sitting in an inbox
+        -- -- and inboxes are forwarded, shared and breached.
+        CREATE TABLE IF NOT EXISTS password_setup_tokens (
+            token_hash TEXT PRIMARY KEY,
+            email TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            expires_at TIMESTAMPTZ NOT NULL,
+            used_at TIMESTAMPTZ,
+            sent_at TIMESTAMPTZ
+        );
+        CREATE INDEX IF NOT EXISTS password_setup_tokens_email_idx
+            ON password_setup_tokens (email);
+
         CREATE TABLE IF NOT EXISTS contact_submissions (
             id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
             name TEXT, email TEXT, subject TEXT, message TEXT,

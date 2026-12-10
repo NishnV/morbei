@@ -194,6 +194,13 @@ export async function ensureBackendSession() {
 
 // Auth — exchanges the Shopify customer token for a backend JWT
 export const authAPI = {
+    // Setting a password from the emailed link. Both are callable signed
+    // out, which is the point — the customer cannot sign in yet, and the
+    // unguessable token in the link is what stands in for a session.
+    passwordSetupCheck: (token) =>
+        apiFetch('/auth/password-setup/check', { method: 'POST', body: JSON.stringify({ token }) }),
+    passwordSetupComplete: (token, password) =>
+        apiFetch('/auth/password-setup/complete', { method: 'POST', body: JSON.stringify({ token, password }) }),
     shopifyLogin: (customerAccessToken) =>
         apiFetch('/auth/shopify-login', { method: 'POST', body: JSON.stringify({ customerAccessToken }) }),
     // Bumps the user's token_version server-side, invalidating every JWT

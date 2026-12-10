@@ -764,6 +764,59 @@ export async function sendVerificationCode(email, code, minutes) {
  * a promise the shop has to keep at the till, so it is checked rather than
  * typed.
  */
+/**
+ * Ask an existing customer to set a password.
+ *
+ * This is the most phishing-shaped message the shop will ever send: it
+ * arrives unprompted, it is about their password, and it contains a link.
+ * Everything here is arranged around being believable to someone who is
+ * right to be suspicious.
+ *
+ *   - It says why, in the first line, before it asks for anything.
+ *   - It names nothing it cannot back up, promises no reward, and sets no
+ *     deadline. Urgency is the oldest tell in a phishing mail.
+ *   - It never asks for the old password, a card, or any detail back.
+ *   - It says plainly that an unexpected message can be ignored, which a
+ *     real sender can afford to say and an attacker cannot.
+ *   - It gives the support address so a doubtful customer has somewhere to
+ *     check that is not the link.
+ */
+export async function sendPasswordSetup({ email, firstName, link, expiresInDays }) {
+    const name = String(firstName || '').trim();
+
+    const para = (text) => `<tr><td style="padding:0 8px 24px;">
+        <p class="c-m" style="margin:0;color:#8a8a8a;font-family:${FONT_SANS};
+                  font-size:11px;line-height:21px;letter-spacing:0.08em;text-align:center;">${text}</p></td></tr>`;
+
+    await deliver({
+        from: STORE_FROM,
+        to: email,
+        replyTo: STORE_EMAIL || undefined,
+        subject: 'Set a password for your MORBEI account',
+        html: shell({
+            title: 'Set a password for your MORBEI account',
+            heading: name ? `HELLO ${esc(name.toUpperCase())}` : 'SET YOUR PASSWORD',
+            intro: 'WE ARE MOVING OUR ACCOUNTS TO MORBEI.COM',
+            body: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+                  style="margin-top:30px;">
+    <tr><td style="height:30px;line-height:30px;font-size:0;">&nbsp;</td></tr>
+    ${para('Your MORBEI account is moving onto our own website. So that nothing is '
+        + 'interrupted when it does, please choose a password now using the link below.')}
+    ${para('It takes a moment, and you can carry on using your account exactly as before '
+        + 'afterwards. Your orders, addresses and wishlist are unaffected.')}
+    ${para('<strong class="c-w" style="color:#ffffff;">We will never ask you for your '
+        + 'existing password, a payment detail, or any personal information by email.</strong> '
+        + 'This message only ever asks you to choose a new password on our own site.')}
+    ${para(`If you were not expecting this, you can ignore it — nothing changes until you `
+        + `use the link, and it stops working after ${Number(expiresInDays) || 14} days. `
+        + `Any doubt at all, write to us at ${esc(STORE_EMAIL || '')} instead of clicking.`)}
+</table>`,
+            cta: { label: 'SET YOUR PASSWORD', href: link },
+            footerNote: 'You are receiving this because you have a MORBEI account.',
+        }),
+    });
+}
+
 export async function sendAccountWelcome({ email, firstName }) {
     // Null unless Shopify confirms the code exists and is active, and the
     // wording comes from the discount itself — a code worth 5% and an email

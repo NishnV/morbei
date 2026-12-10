@@ -41,6 +41,7 @@ const Wishlist = lazy(routeChunks.wishlist);
 const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
 const Terms = lazy(() => import('./pages/Terms'));
 const OrderDetails = lazy(() => import('./pages/OrderDetails'));
+const SetPassword = lazy(() => import('./pages/SetPassword.jsx'));
 const OrderConfirmed = lazy(() => import('./pages/OrderConfirmed'));
 const OrderFailed = lazy(() => import('./pages/OrderFailed'));
 const Profile = lazy(routeChunks.profile);
@@ -66,6 +67,7 @@ const ROUTE_TITLES = [
   [/^\/profile/, 'ACCOUNT | MORBEI'],
   [/^\/wishlist/, 'WISHLIST | MORBEI'],
   [/^\/faqs/, 'FAQ | MORBEI'],
+  [/^\/set-password/, 'SET YOUR PASSWORD | MORBEI'],
   [/^\/contact/, 'CONTACT | MORBEI'],
   [/^\/track/, 'TRACK ORDER | MORBEI'],
   [/^\/order-failed/, 'PAYMENT FAILED | MORBEI'],
@@ -230,6 +232,10 @@ const AppContent = () => {
           <Route path="/order-confirmed" element={<RequireAuth><OrderConfirmed /></RequireAuth>} />
           <Route path="/order-failed" element={<OrderFailed />} />
           <Route path="/order-details" element={<RequireAuth><OrderDetails /></RequireAuth>} />
+          {/* No RequireAuth: the customer cannot sign in yet — that is the
+              problem this page exists to fix. The token in the link is what
+              stands in for a session. */}
+          <Route path="/set-password" element={<SetPassword />} />
           <Route path="/shipping" element={<Shipping />} />
           <Route path="/returns" element={<Returns />} />
           <Route path="/wishlist" element={<Wishlist />} />

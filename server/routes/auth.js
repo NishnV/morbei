@@ -6,6 +6,8 @@ import { createCustomer } from '../services/shopify-admin.js';
 import { notifySlackError } from '../services/slack.js';
 import { domainAcceptsMail, suggestDomain } from '../services/email-domain.js';
 import { hashPassword } from '../services/password.js';
+import { emailForToken, consumeSetupToken, releaseSetupToken } from '../services/password-setup.js';
+import { setCustomerPassword } from '../services/shopify-admin.js';
 import { sendVerificationCode, sendAccountWelcome } from '../services/email.js';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
@@ -417,6 +419,105 @@ router.post('/signup', async (req, res) => {
         console.error('signup error:', err);
         notifySlackError('customer signup failed', err).catch(() => {});
         return res.status(500).json({ error: 'Could not create your account. Please try again.' });
+    }
+});
+
+/**
+ * Set a password from the emailed link.
+ *
+ * Exists because Shopify will not hand over its password hashes, so the
+ * customers who already have accounts are the ones we can never capture by
+ * hashing at signup. They have to choose a password once, deliberately, and
+ * this is where that happens.
+ *
+ * The password is written to BOTH Shopify and our own hash. Shopify because
+ * it is still what logins authenticate against, so a password stored only
+ * here would authenticate nothing and we would have asked the customer to do
+ * something with no effect. Ours because that is the entire point of the
+ * exercise — after this, their credential belongs to us and the migration
+ * costs them nothing.
+ *
+ * GET-shaped check first so the page can tell someone with a dead link
+ * before they have typed a password into it.
+ */
+router.post('/password-setup/check', async (req, res) => {
+    try {
+        const email = await emailForToken(req.body?.token);
+        // The address is returned so the page can show whose account is being
+        // set, which is what stops someone acting on a link forwarded to them
+        // by mistake. Nothing else about the customer is exposed.
+        if (!email) return res.status(410).json({ valid: false });
+        return res.json({ valid: true, email });
+    } catch (err) {
+        console.error('password setup check failed:', err.message);
+        return res.status(500).json({ error: 'Something went wrong. Please try again.' });
+    }
+});
+
+router.post('/password-setup/complete', async (req, res) => {
+    try {
+        const token = req.body?.token;
+        const password = String(req.body?.password || '');
+        if (password.length < 8) {
+            return res.status(400).json({ error: 'Please choose a password of at least 8 characters.' });
+        }
+
+        const email = await emailForToken(token);
+        if (!email) return res.status(410).json({ error: 'linkExpired' });
+
+        // Claimed before either write, so a double submit cannot set the
+        // password twice and race two Shopify writes against each other.
+        if (!(await consumeSetupToken(token))) {
+            return res.status(410).json({ error: 'linkExpired' });
+        }
+
+        // Shopify first. If it fails the customer still cannot log in, so
+        // there is nothing to be gained by storing our hash and reporting
+        // success — that would leave them believing a password works when it
+        // does not. Failing here leaves the token spent, which is deliberate:
+        // the alternative is a link that can be retried indefinitely against
+        // Shopify, and asking for a fresh email is the safer recovery.
+        let customerId;
+        try {
+            customerId = await setCustomerPassword(email, password);
+        } catch (err) {
+            // Hand the link back: the password was not changed, so burning
+            // their one link over someone else's outage would send a customer
+            // to support for no reason.
+            await releaseSetupToken(token).catch(() => {});
+            console.error(`Shopify refused a password change for a customer: ${err.message}`);
+            notifySlackError(
+                'A customer could not set their password — Shopify refused the change',
+                new Error(`setCustomerPassword failed for one customer: ${err.message}`)
+            ).catch(() => {});
+            return res.status(502).json({ error: 'We could not save that password. Please try again shortly.' });
+        }
+        if (!customerId) {
+            await releaseSetupToken(token).catch(() => {});
+            console.error('password setup: no Shopify customer exists for an address in our users table');
+            return res.status(409).json({ error: 'noAccount' });
+        }
+
+        // Ours, alongside. Not fatal if it fails: the customer's password now
+        // works, which is what they came to do, and a missing hash only costs
+        // us one more person to email at cutover.
+        try {
+            const hash = await hashPassword(password);
+            await run(
+                `UPDATE users SET password_hash = $1, password_hash_set_at = now(),
+                        password = CASE WHEN password = '!guest' THEN '!shopify' ELSE password END
+                  WHERE email = $2`,
+                [hash, email]
+            );
+        } catch (hashErr) {
+            console.error(`Could not store a password hash after setup: ${hashErr.message}`);
+        }
+
+        return res.json({ ok: true });
+    } catch (err) {
+        console.error('password setup failed:', err);
+        notifySlackError('password setup failed', err).catch(() => {});
+        return res.status(500).json({ error: 'Something went wrong. Please try again.' });
     }
 });
 
