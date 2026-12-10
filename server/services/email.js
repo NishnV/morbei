@@ -131,14 +131,14 @@ function deliveryByDate(order) {
 
 /** The dated line, at the size the designs give it. */
 const deliveryRow = (order) => `
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:34px 24px 0 24px;font-family:${FONT_SANS};font-size:14px;letter-spacing:0.14em;color:#ffffff;">
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:34px 24px 0 24px;font-family:${FONT_SANS};font-weight:300;font-size:15px;letter-spacing:1.5px;color:#ffffff;">
         ESTIMATED DELIVERY BY ${deliveryByDate(order)}
       </td></tr>`;
 
 /** The underlined link the order designs use in place of a filled button. */
 const statusLinkRow = () => `
       <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:20px 24px 0 24px;">
-        <a href="${SITE_URL}/order-details" class="c-w" style="font-family:${FONT_SANS};font-size:10px;letter-spacing:0.18em;color:#ffffff;text-decoration:underline;">CHECK ORDER STATUS</a>
+        <a href="${SITE_URL}/order-details" class="c-w" style="font-family:${FONT_SANS};font-weight:300;font-size:10px;letter-spacing:1px;color:#ffffff;text-decoration:underline;">CHECK ORDER STATUS</a>
       </td></tr>`;
 
 /** Variant options as one line: "IVORY / M". */
@@ -161,16 +161,23 @@ function itemRowsHtml(cartLines, { showPrice = false } = {}) {
     return (cartLines || []).map((l) => {
         const options = lineOptions(l);
         const img = thumb(l.image);
+        // Sizes, weights and colours are the design's, not approximations
+        // of it: the thumbnail is 78 wide, the title is Avenir Heavy 10/20
+        // at 1.2px, the option and quantity lines are Avenir Light at the
+        // same size, and the price is Heavy 8 at 0.96px. All of it white —
+        // the greys on the meta lines were ours, and they made the rows read
+        // two shades flatter than the Figma. The weight carries the
+        // difference instead, which is how the design draws it.
         return `<tr>
-            <td width="72" valign="top" style="padding:0 16px 24px 0;">
-                ${img ? `<img src="${esc(img)}" width="72" alt="" style="display:block;width:72px;height:auto;border:0;">` : ''}
+            <td width="78" valign="top" style="padding:0 16px 36px 0;">
+                ${img ? `<img src="${esc(img)}" width="78" alt="" style="display:block;width:78px;height:auto;border:0;">` : ''}
             </td>
-            <td valign="top" style="padding:0 0 24px 0;font-family:${FONT_SANS};">
-                <div class="c-w" style="font-size:13px;letter-spacing:0.12em;color:#ffffff;text-transform:uppercase;">${esc(l.title)}</div>
-                ${options ? `<div class="c-m" style="font-size:11px;letter-spacing:0.12em;color:#8a8a8a;text-transform:uppercase;padding-top:6px;">${esc(options)}</div>` : ''}
-                <div class="c-m" style="font-size:11px;letter-spacing:0.12em;color:#8a8a8a;padding-top:6px;">QTY ${Number(l.quantity)}</div>
+            <td valign="top" style="padding:0 0 36px 0;font-family:${FONT_SANS};">
+                <div class="c-w" style="font-weight:800;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;text-transform:uppercase;">${esc(l.title)}</div>
+                ${options ? `<div class="c-w" style="font-weight:300;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;text-transform:uppercase;">${esc(options)}</div>` : ''}
+                <div class="c-w" style="font-weight:300;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;">QTY ${Number(l.quantity)}</div>
             </td>
-            ${showPrice ? `<td valign="top" align="right" class="c-w" style="padding:0 0 24px 0;font-family:${FONT_SANS};font-size:13px;letter-spacing:0.08em;color:#ffffff;white-space:nowrap;">
+            ${showPrice ? `<td valign="top" align="right" class="c-w" style="padding:0 0 36px 0;font-family:${FONT_SANS};font-weight:800;font-size:8px;letter-spacing:0.96px;color:#ffffff;white-space:nowrap;">
                 ${rupees(l.price * l.quantity)}
             </td>` : ''}
         </tr>`;
@@ -193,7 +200,10 @@ function itemRowsHtml(cartLines, { showPrice = false } = {}) {
  */
 function shell({ title, eyebrow, heading, intro = '', body = '', cta, media = '',
     footerNote = '', isTest = false }) {
-    const headingSize = String(heading).length <= 12 ? 34 : 24;
+    // Fixed at the design's 16px / 1.92px rather than sized by string
+    // length. The old rule gave "THANK YOU" 34px — more than twice the
+    // design — and a longer heading 24px, so no two emails agreed.
+    const headingSize = 16;
     return `<!DOCTYPE html>
 <html lang="en"><head>
 <meta charset="utf-8">
@@ -265,11 +275,11 @@ ${eyebrow ? `
         ${esc(eyebrow)}
       </td></tr>` : ''}
 ${heading ? `
-      <tr><td align="center" class="c-w" style="padding:14px 24px 0 24px;font-family:${FONT_SERIF};font-size:${headingSize}px;letter-spacing:0.14em;color:#ffffff;">
+      <tr><td align="center" class="c-w" style="padding:14px 24px 0 24px;font-family:${FONT_SERIF};font-size:${headingSize}px;letter-spacing:1.92px;color:#ffffff;">
         ${esc(heading)}
       </td></tr>` : ''}
 ${intro ? `
-      <tr><td align="center" class="c-m" style="padding:20px 24px 0 24px;font-family:${FONT_SANS};font-size:12px;line-height:22px;letter-spacing:0.08em;color:#8a8a8a;">
+      <tr><td align="center" class="c-w" style="padding:20px 24px 0 24px;font-family:${FONT_SANS};font-weight:300;font-size:10px;line-height:15px;letter-spacing:1px;color:#ffffff;">
         ${intro}
       </td></tr>` : ''}
 
@@ -292,12 +302,16 @@ ${media ? `
         ${media}
       </td></tr>` : ''}
 
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-f" style="background-color:#0a0a0a;padding:44px 24px 10px 24px;font-family:${FONT_SANS};font-size:10px;line-height:19px;letter-spacing:0.14em;color:#6a6a6a;">
-        FOR QUERIES OR CUSTOMER SUPPORT CONTACT<br>
-        <a href="mailto:${esc(STORE_EMAIL)}" class="c-f" style="color:#6a6a6a;text-decoration:none;">${esc(STORE_EMAIL.toUpperCase())}</a><br>
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:44px 24px 10px 24px;font-family:${FONT_SANS};font-weight:300;font-style:italic;font-size:7px;line-height:15px;letter-spacing:0.7px;color:#ffffff;">
+        FOR QUERIES OR CUSTOMER SUPPORT CONTACT:<br>
+        <a href="mailto:${esc(STORE_EMAIL)}" class="c-w" style="color:#ffffff;text-decoration:none;">${esc(STORE_EMAIL.toUpperCase())}</a><br>
         ${esc(STORE_PHONE)}
       </td></tr>
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-c" style="background-color:#0a0a0a;padding:18px 24px 44px 24px;font-family:${FONT_SANS};font-size:10px;letter-spacing:0.16em;color:#4a4a4a;">
+      <!-- The design sets this at white, half opacity. Opacity is not
+           reliable across mail clients, so it is the colour that 50% white
+           resolves to on this ground, and c-m restores it in Gmail's dark
+           pass. -->
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-m" style="background-color:#0a0a0a;padding:18px 24px 44px 24px;font-family:${FONT_SANS};font-weight:400;font-size:10px;line-height:26px;letter-spacing:1px;color:#8a8a8a;">
         © ${new Date().getFullYear()} MORBEI. ALL RIGHTS RESERVED.${footerNote ? `<br><br>${footerNote}` : ''}
       </td></tr>
 
@@ -356,7 +370,7 @@ function orderSummaryBlock({ cartLines, order, addr = {}, user = {} }) {
     ].filter((l) => l && String(l).trim());
 
     return `${RULE}
-      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:32px 24px 0 24px;font-family:${FONT_SANS};font-size:11px;letter-spacing:0.26em;color:#ffffff;">
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:32px 24px 0 24px;font-family:${FONT_SERIF};font-size:12px;letter-spacing:1.44px;color:#ffffff;">
         ORDER SUMMARY
       </td></tr>
       <tr><td bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:24px 24px 0 24px;">
@@ -367,25 +381,25 @@ function orderSummaryBlock({ cartLines, order, addr = {}, user = {} }) {
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-family:${FONT_SANS};">
           <tr><td colspan="2" class="br" style="border-top:1px solid #2a2a2a;font-size:0;line-height:0;padding-bottom:16px;">&nbsp;</td></tr>
           <tr>
-            <td class="c-m" style="font-size:11px;letter-spacing:0.18em;color:#8a8a8a;padding-bottom:10px;">SUBTOTAL</td>
-            <td align="right" class="c-w" style="font-size:12px;letter-spacing:0.08em;color:#ffffff;padding-bottom:10px;">${rupees(itemsTotal)}</td>
+            <td class="c-w" style="font-weight:800;font-size:10px;letter-spacing:1.2px;color:#ffffff;padding-bottom:10px;">SUBTOTAL</td>
+            <td align="right" class="c-w" style="font-weight:800;font-size:10px;letter-spacing:1.2px;color:#ffffff;padding-bottom:10px;">${rupees(itemsTotal)}</td>
           </tr>
           <tr>
-            <td class="c-m" style="font-size:11px;letter-spacing:0.18em;color:#8a8a8a;padding-bottom:16px;">SHIPPING (${methodLabel})</td>
-            <td align="right" class="c-w" style="font-size:12px;letter-spacing:0.08em;color:#ffffff;padding-bottom:16px;">${shippingPaid > 0 ? rupees(shippingPaid) : 'FREE'}</td>
+            <td class="c-w" style="font-weight:800;font-size:10px;letter-spacing:1.2px;color:#ffffff;padding-bottom:16px;">SHIPPING (${methodLabel})</td>
+            <td align="right" class="c-w" style="font-weight:800;font-size:10px;letter-spacing:1.2px;color:#ffffff;padding-bottom:16px;">${shippingPaid > 0 ? rupees(shippingPaid) : 'FREE'}</td>
           </tr>
           <tr><td colspan="2" class="br" style="border-top:1px solid #2a2a2a;font-size:0;line-height:0;padding-bottom:16px;">&nbsp;</td></tr>
           <tr>
-            <td class="c-w" style="font-size:12px;letter-spacing:0.22em;color:#ffffff;">TOTAL</td>
-            <td align="right" class="c-w" style="font-size:15px;letter-spacing:0.08em;color:#ffffff;">${rupees(paid)}</td>
+            <td class="c-w" style="font-weight:800;font-size:12px;letter-spacing:1.44px;color:#ffffff;">TOTAL</td>
+            <td align="right" class="c-w" style="font-weight:800;font-size:12px;letter-spacing:1.44px;color:#ffffff;">${rupees(paid)}</td>
           </tr>
         </table>
       </td></tr>
 ${RULE}
-      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:32px 24px 0 24px;font-family:${FONT_SANS};font-size:11px;letter-spacing:0.26em;color:#ffffff;">
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:32px 24px 0 24px;font-family:${FONT_SANS};font-weight:800;font-size:12px;letter-spacing:0.7px;color:#ffffff;">
         SHIPPING TO
       </td></tr>
-      <tr><td bgcolor="#0a0a0a" class="bg-d c-m" style="background-color:#0a0a0a;padding:18px 24px 0 24px;font-family:${FONT_SANS};font-size:11px;line-height:21px;letter-spacing:0.12em;color:#8a8a8a;text-transform:uppercase;">
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:18px 24px 0 24px;font-family:${FONT_SANS};font-weight:400;font-size:10px;line-height:20px;letter-spacing:0.7px;color:#ffffff;text-transform:uppercase;">
         ${addressLines.map((l) => esc(String(l))).join('<br>')}
         ${user.email ? `<br><span style="text-transform:lowercase;">${esc(user.email)}</span>` : ''}
       </td></tr>`;
