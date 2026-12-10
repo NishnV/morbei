@@ -5,6 +5,7 @@ import { getCustomerByToken, createCustomerViaStorefront } from '../services/sho
 import { createCustomer } from '../services/shopify-admin.js';
 import { notifySlackError } from '../services/slack.js';
 import { domainAcceptsMail, suggestDomain } from '../services/email-domain.js';
+import { hashPassword } from '../services/password.js';
 import { sendVerificationCode, sendAccountWelcome } from '../services/email.js';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
@@ -365,6 +366,47 @@ router.post('/signup', async (req, res) => {
                 return res.status(409).json({ error: 'accountExists' });
             }
             throw err;
+        }
+
+        // Keep our own hash of the password, for the day Shopify stops being
+        // the thing that knows it.
+        //
+        // This is the only point in the system where a customer's password
+        // passes through our server, so it is the only chance to record one
+        // without asking them for it again. Nothing verifies against it yet;
+        // login still goes to Shopify. It accumulates so that when identity
+        // moves here, most customers already have a working password and
+        // never see a reset email.
+        //
+        // The row may not exist: signup creates the Shopify customer, and
+        // /shopify-login is what normally upserts locally. Insert it here so
+        // the hash has somewhere to live, touching only the name fields and
+        // the hash — the password sentinel and token_version belong to
+        // /shopify-login's guest-claim logic and are left to it.
+        //
+        // Deliberately after Shopify succeeded and before the response, but
+        // never fatal: a customer whose account exists must not be told
+        // signup failed because we could not write a hash they do not yet
+        // know they need.
+        try {
+            const hash = await hashPassword(password);
+            await run(
+                `INSERT INTO users (email, password, first_name, last_name, phone,
+                                    password_hash, password_hash_set_at)
+                 VALUES ($1, '!shopify', $2, $3, $4, $5, now())
+                 ON CONFLICT (email) DO UPDATE SET
+                    first_name = COALESCE(NULLIF(EXCLUDED.first_name, ''), users.first_name),
+                    last_name = COALESCE(NULLIF(EXCLUDED.last_name, ''), users.last_name),
+                    phone = COALESCE(NULLIF(EXCLUDED.phone, ''), users.phone),
+                    password_hash = EXCLUDED.password_hash,
+                    password_hash_set_at = now()`,
+                [email, firstName, lastName, phone || '', hash]
+            );
+        } catch (hashErr) {
+            // Not notifySlackError with the error object: it is constructed
+            // from a password operation, and nothing from that path should be
+            // able to carry a fragment of one into a chat message.
+            console.error(`Could not store a password hash for a new account: ${hashErr.message}`);
         }
 
         // No session is issued here. The browser signs in through Shopify

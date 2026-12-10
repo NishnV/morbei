@@ -111,6 +111,20 @@ export async function initDB() {
         -- valid server-side for its full lifetime.
         ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
 
+        -- Our own password hash, kept so that leaving Shopify does not lock
+        -- every customer out. Shopify will not export its hashes, and this
+        -- store has never had any of its own: the password column above
+        -- holds only the sentinels '!guest' and '!shopify'.
+        --
+        -- Written at signup, where the plaintext already passes through this
+        -- server on its way to Shopify. Nothing authenticates against it yet
+        -- — login is still Shopify's — so it accumulates quietly until the
+        -- day it is needed, which is the only way to have it for most
+        -- customers by then. NULL simply means we do not have one for that
+        -- person; they get a set-a-password email at cutover instead.
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash_set_at TIMESTAMPTZ;
+
         CREATE TABLE IF NOT EXISTS contact_submissions (
             id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
             name TEXT, email TEXT, subject TEXT, message TEXT,
