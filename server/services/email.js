@@ -1,6 +1,7 @@
 import { deliver } from './mailer.js';
 import { welcomeOffer } from './discount.js';
 import { notifySlackError } from './slack.js';
+import { signFeedbackToken } from '../routes/feedback.js';
 
 // Which transport carries these, and why it is an HTTPS API rather than
 // SMTP, is explained in mailer.js. Templates below never need to know.
@@ -547,6 +548,63 @@ ${orderSummaryBlock({ cartLines, order, addr, user })}`,
  * return window is counted from. Saying so here is the only notice a customer
  * gets that the window is open, and when it closes.
  */
+/**
+ * The five faces from the design, as a row of links.
+ *
+ * An email cannot collect an answer: no client runs scripts, and a form
+ * would have nowhere to post. So each face is a link carrying its own
+ * rating, and the click lands on /feedback, which records it and offers the
+ * comment box the design shows inside the box here.
+ *
+ * The faces are PNGs served from our own domain, like the logo, because no
+ * mail client renders SVG. They are 116px for a 58px slot, so they stay
+ * sharp on a retina screen.
+ *
+ * Nothing is pre-selected. The Figma shows the middle face filled, which is
+ * the selected state being demonstrated; an email that arrives with a
+ * rating already chosen is asking a leading question.
+ */
+function feedbackBlock(order) {
+    const token = signFeedbackToken(order.id);
+    const face = (n) => {
+        const href = `${SITE_URL}/feedback?t=${encodeURIComponent(token)}&r=${n}`;
+        return `<td align="center" style="padding:0 6px;">
+            <a href="${href}" style="text-decoration:none;display:inline-block;">
+              <img src="${SITE_URL}/email-face-${n}.png" width="58" height="58" alt="${n} out of 5"
+                   style="display:block;width:58px;height:58px;border:0;">
+            </a>
+          </td>`;
+    };
+
+    return `
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:40px 24px 0 24px;font-family:${FONT_SANS};font-size:10px;letter-spacing:0.1em;color:#ffffff;font-style:italic;text-transform:uppercase;">
+        TELL US HOW WE DID
+      </td></tr>
+      <tr><td bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:14px 24px 0 24px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+               style="border:1px solid #d9d9d9;">
+          <tr><td style="padding:22px 10px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <tr>${[5, 4, 3, 2, 1].map(face).join('')}</tr>
+            </table>
+          </td></tr>
+          <tr><td class="br" style="border-top:1px solid #d9d9d9;font-size:0;line-height:0;">&nbsp;</td></tr>
+          <!-- The design gives the comment area the same height as the row
+               of faces, two equal halves of the box. An email cannot hold a
+               working textarea, so the space is kept and the prompt links
+               out to the page that can. -->
+          <tr><td align="center" valign="top" height="100" class="c-w" style="height:100px;padding:20px 16px 0;font-family:${FONT_SANS};font-size:10px;letter-spacing:0.1em;color:#ffffff;text-transform:uppercase;">
+            <a href="${SITE_URL}/feedback?t=${encodeURIComponent(token)}" class="c-w"
+               style="color:#ffffff;text-decoration:none;">NOT SATISFIED? TELL US WHY.</a>
+          </td></tr>
+        </table>
+      </td></tr>
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:20px 24px 0 24px;">
+        <a href="${SITE_URL}/feedback?t=${encodeURIComponent(token)}" class="c-w"
+           style="font-family:${FONT_SANS};font-size:10px;letter-spacing:0.1em;color:#ffffff;text-decoration:underline;text-transform:uppercase;">SUBMIT</a>
+      </td></tr>`;
+}
+
 export async function sendDeliveryNotice({ order, user, cartLines, returnWindowDays = 7 }) {
     if (!user?.email) return;
 
@@ -564,15 +622,18 @@ export async function sendDeliveryNotice({ order, user, cartLines, returnWindowD
             heading: 'YOUR ORDER HAS BEEN DELIVERED!',
             intro: `<span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
             isTest: Boolean(order.is_test),
-            // The returns window is kept, under the summary rather than in
-            // place of it. The designs do not show it, but this is the email
-            // that starts the seven-day clock, and a customer who cannot find
-            // out how long they have writes in instead.
-            body: `${orderSummaryBlock({ cartLines, order, addr, user })}
-${section('RETURNS & EXCHANGES', `You have <span class="c-w" style="color:#ffffff;">${returnWindowDays} days</span> from today to request a return or
-         an exchange. The piece should be unworn, with its tags and original
-         packaging intact.`, 34)}`,
-            cta: { label: 'START A RETURN', href: `${SITE_URL}/returns`, style: 'link' },
+            // Order of the design: ask how it went first, while the parcel
+            // is still in their hands, then the returns window, then the
+            // summary. The rating is the one thing here with a short shelf
+            // life, so it goes above the fold.
+            body: `${feedbackBlock(order)}
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:40px 24px 0 24px;font-family:${FONT_SANS};font-size:9px;line-height:16px;letter-spacing:0.1em;color:#b3b3b3;font-style:italic;text-transform:uppercase;">
+        The return request window for this order is valid for ${Number(returnWindowDays)} days from delivery.
+      </td></tr>
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:4px 24px 0 24px;">
+        <a href="${SITE_URL}/order-details" style="font-family:${FONT_SANS};font-size:9px;letter-spacing:0.1em;color:#b3b3b3;text-decoration:underline;text-transform:uppercase;">VIEW ORDER</a>
+      </td></tr>
+${orderSummaryBlock({ cartLines, order, addr, user })}`,
         }),
     });
 }

@@ -11,6 +11,7 @@ import shippingRoutes from './routes/shipping.js';
 import contactRoutes from './routes/contact.js';
 import eventsRoutes from './routes/events.js';
 import returnsRoutes from './routes/returns.js';
+import feedbackRoutes from './routes/feedback.js';
 import adminRoutes from './routes/admin.js';
 import wishlistRoutes from './routes/wishlist.js';
 import { notifySlackError } from './services/slack.js';
@@ -165,6 +166,7 @@ app.use('/api/events', rateLimit({ windowMs: 15 * 60 * 1000, max: 600, standardH
 // that walking the order-number range is not worth the effort, loose enough
 // that a shopper mistyping their own number a few times is fine.
 app.use('/api/returns', rateLimit({ windowMs: 15 * 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false, message: limitMsg }));
+app.use('/api/feedback', rateLimit({ windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false, message: limitMsg }));
 // Same shape of question as the return lookup — an order number and an email,
 // answered yes or no — so it needs the same tight budget. Walking the order
 // number range must not be cheap.
@@ -178,6 +180,7 @@ app.use('/api/shipping', shippingRoutes);
 app.use('/api/contact', contactRoutes);
 app.use('/api/events', eventsRoutes);
 app.use('/api/returns', returnsRoutes);
+app.use('/api/feedback', feedbackRoutes);
 
 // Admin surface: the funnel and the returns queue, behind
 // ADMIN_DASHBOARD_TOKEN (see middleware/adminToken.js).

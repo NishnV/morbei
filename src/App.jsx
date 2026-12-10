@@ -42,6 +42,7 @@ const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
 const Terms = lazy(() => import('./pages/Terms'));
 const OrderDetails = lazy(() => import('./pages/OrderDetails'));
 const SetPassword = lazy(() => import('./pages/SetPassword.jsx'));
+const Feedback = lazy(() => import('./pages/Feedback.jsx'));
 const OrderConfirmed = lazy(() => import('./pages/OrderConfirmed'));
 const OrderFailed = lazy(() => import('./pages/OrderFailed'));
 const Profile = lazy(routeChunks.profile);
@@ -68,6 +69,7 @@ const ROUTE_TITLES = [
   [/^\/wishlist/, 'WISHLIST | MORBEI'],
   [/^\/faqs/, 'FAQ | MORBEI'],
   [/^\/set-password/, 'SET YOUR PASSWORD | MORBEI'],
+  [/^\/feedback/, 'TELL US HOW WE DID | MORBEI'],
   [/^\/contact/, 'CONTACT | MORBEI'],
   [/^\/track/, 'TRACK ORDER | MORBEI'],
   [/^\/order-failed/, 'PAYMENT FAILED | MORBEI'],
@@ -236,6 +238,9 @@ const AppContent = () => {
               problem this page exists to fix. The token in the link is what
               stands in for a session. */}
           <Route path="/set-password" element={<SetPassword />} />
+          {/* No RequireAuth: the token in the emailed link is the credential,
+              and the customer may never have had an account. */}
+          <Route path="/feedback" element={<Feedback />} />
           <Route path="/shipping" element={<Shipping />} />
           <Route path="/returns" element={<Returns />} />
           <Route path="/wishlist" element={<Wishlist />} />

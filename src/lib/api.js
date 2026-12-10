@@ -193,6 +193,14 @@ export async function ensureBackendSession() {
 }
 
 // Auth — exchanges the Shopify customer token for a backend JWT
+// Feedback — the five faces in the delivery email. Callable signed out:
+// the token in the link is what stands in for a session.
+export const feedbackAPI = {
+    check: (token) => apiFetch('/feedback/check', { method: 'POST', body: JSON.stringify({ token }) }),
+    submit: (token, rating, comment) =>
+        apiFetch('/feedback', { method: 'POST', body: JSON.stringify({ token, rating, comment }) }),
+};
+
 export const authAPI = {
     // Setting a password from the emailed link. Both are callable signed
     // out, which is the point — the customer cannot sign in yet, and the

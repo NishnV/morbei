@@ -143,6 +143,20 @@ export async function initDB() {
         CREATE INDEX IF NOT EXISTS password_setup_tokens_email_idx
             ON password_setup_tokens (email);
 
+        -- How the delivery email's five faces are answered.
+        --
+        -- One row per order, not per click: a customer who taps a face and
+        -- then changes their mind on the page should leave one rating, not
+        -- two. The order is the key, so a second submission replaces the
+        -- first rather than stacking.
+        CREATE TABLE IF NOT EXISTS order_feedback (
+            order_id INTEGER PRIMARY KEY REFERENCES orders(id),
+            rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+            comment TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+
         CREATE TABLE IF NOT EXISTS contact_submissions (
             id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
             name TEXT, email TEXT, subject TEXT, message TEXT,
