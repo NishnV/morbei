@@ -4,7 +4,7 @@ import { ordersAPI, shippingAPI } from '../lib/api';
 import Modal from '../components/ui/Modal';
 import './Checkout.css';
 import { shopifyImage } from '../utils/shopifyImage';
-import { FULFILLMENT_STEPS, getStatusIndex, canReturn } from '../utils/orderStatus';
+import { FULFILLMENT_STEPS, getStatusIndex, canReturn, returnWindow } from '../utils/orderStatus';
 
 function getEstDelivery(createdAt) {
     const base = createdAt ? new Date(createdAt) : new Date();
@@ -161,7 +161,38 @@ const OrderDetails = () => {
                                             CANCELLED{order.refundId ? ' · REFUNDED' : ''}
                                         </span>
                                     ) : canReturn(order) ? (
-                                        <Link to="/returns/request" className="cancel-order-btn return-exchange-btn">RETURN / EXCHANGE</Link>
+                                        // Past the window the button is shown
+                                        // but spent: dimmed, unclickable, and
+                                        // saying why. Hiding it instead would
+                                        // leave a customer who remembers it
+                                        // hunting for something that is no
+                                        // longer there, and leaving it live
+                                        // sent them to a form the server then
+                                        // refused.
+                                        returnWindow(order).open ? (
+                                            <Link
+                                                to={`/returns/request?order=${encodeURIComponent(order.orderNumber)}`}
+                                                className="cancel-order-btn return-exchange-btn"
+                                            >
+                                                RETURN / EXCHANGE
+                                            </Link>
+                                        ) : (
+                                            <div className="return-window-closed">
+                                                <span
+                                                    className="cancel-order-btn return-exchange-btn is-spent"
+                                                    aria-disabled="true"
+                                                >
+                                                    RETURN / EXCHANGE
+                                                </span>
+                                                <span className="order-item-sub">
+                                                    RETURN WINDOW CLOSED
+                                                    {returnWindow(order).closesOn
+                                                        ? ` ${returnWindow(order).closesOn.toLocaleDateString('en-GB',
+                                                            { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase()}`
+                                                        : ''}
+                                                </span>
+                                            </div>
+                                        )
                                     ) : statusIdx === 0 ? (
                                         <button className="cancel-order-btn" onClick={handleCancel}>CANCEL</button>
                                     ) : null}

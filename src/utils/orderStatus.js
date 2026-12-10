@@ -62,3 +62,45 @@ export function getStatusLabel(order) {
 export function canReturn(order) {
     return order?.status !== 'cancelled' && getStatusIndex(order) === 4;
 }
+
+/**
+ * How long is left to start a return, counted the way the server counts it.
+ *
+ * Must stay equal to RETURN_WINDOW_DAYS in server/routes/returns.js, which is
+ * the only one that decides anything: this governs what the button looks
+ * like, that governs whether the request is accepted. If the two drift, a
+ * customer is offered a return the server then refuses — which is how this
+ * read before the window was shown at all.
+ */
+export const RETURN_WINDOW_DAYS = 7;
+
+/**
+ * @returns {{delivered: boolean, open: boolean, daysLeft: number|null,
+ *            closesOn: Date|null}}
+ *
+ * `open` is false for an order that was never marked delivered, because the
+ * clock has not started — not because it has run out. The two look the same
+ * from a boolean and read very differently to a customer, so the caller is
+ * given `delivered` to tell them apart.
+ */
+export function returnWindow(order) {
+    const stamp = order?.deliveredAt;
+    if (!stamp) return { delivered: false, open: false, daysLeft: null, closesOn: null };
+
+    const deliveredAt = new Date(stamp);
+    if (Number.isNaN(deliveredAt.getTime())) {
+        return { delivered: false, open: false, daysLeft: null, closesOn: null };
+    }
+
+    // floor, matching the server, so a return started 7.9 days after delivery
+    // is "7 days" to both of us rather than 7 here and 8 there.
+    const elapsed = Math.floor((Date.now() - deliveredAt.getTime()) / 86400000);
+    const closesOn = new Date(deliveredAt.getTime() + RETURN_WINDOW_DAYS * 86400000);
+
+    return {
+        delivered: true,
+        open: elapsed <= RETURN_WINDOW_DAYS,
+        daysLeft: Math.max(0, RETURN_WINDOW_DAYS - elapsed),
+        closesOn,
+    };
+}

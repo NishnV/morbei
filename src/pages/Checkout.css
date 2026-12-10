@@ -799,6 +799,25 @@ select.checkout-input-v3 option {
     text-decoration: none;
 }
 
+/* The same button once the seven days are up: still legible, plainly not
+   pressable. Dimmed rather than removed so a customer who remembers it can
+   see what happened instead of hunting for a control that has vanished.
+   pointer-events:none because it is a span, not a button — there is no
+   disabled attribute to lean on, and a blur alone still invites a click. */
+.return-exchange-btn.is-spent {
+    opacity: 0.35;
+    filter: blur(0.4px);
+    cursor: not-allowed;
+    pointer-events: none;
+    user-select: none;
+}
+
+.return-window-closed {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
 /* TrackOrder.css also styles .cancel-order-btn and .order-details-container
    and wins on bundle order — these scoped resets keep the order-history page
    on this file's intended values */

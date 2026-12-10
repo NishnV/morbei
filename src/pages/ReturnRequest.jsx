@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useCustomer } from '../hooks/useCustomer';
 import { returnsAPI, ensureBackendSession } from '../lib/api';
 import { uploadFile, MAX_FILES } from '../lib/cloudinary';
@@ -51,6 +51,14 @@ const itemLabel = (item) => {
 
 const ReturnRequest = () => {
     const { customer } = useCustomer();
+
+    // Arriving from an order's RETURN / EXCHANGE button, which puts the order
+    // number in the query string. Without it the customer landed on a list of
+    // every order they have ever placed and had to find again the one they
+    // had just been looking at — having already said which one they meant by
+    // pressing the button next to it.
+    const [searchParams] = useSearchParams();
+    const preselectedOrder = searchParams.get('order');
 
     const [form, setForm] = useState({
         orderNumber: '', fullName: '', email: '', phone: '',
@@ -202,6 +210,22 @@ const ReturnRequest = () => {
         return () => { alive = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [needSizes, form.variantId]);
+
+    // Runs when myOrders arrives, not on mount: the list is fetched, so the
+    // order to select does not exist yet at first render. Guarded on the form
+    // still being empty so it cannot overwrite a different order the customer
+    // has since picked by hand.
+    const preselectApplied = useRef(false);
+    useEffect(() => {
+        if (preselectApplied.current || !preselectedOrder || !myOrders) return;
+        const found = myOrders.find(
+            (o) => String(o.orderNumber) === String(preselectedOrder)
+        );
+        if (!found) return;   // not theirs, or too old to be listed
+        preselectApplied.current = true;
+        setOrder(found);
+        setForm((p) => (p.orderNumber ? p : { ...p, orderNumber: String(found.orderNumber) }));
+    }, [preselectedOrder, myOrders]);
 
     const chooseOrder = (orderNumber) => {
         const found = (myOrders || []).find((o) => String(o.orderNumber) === String(orderNumber));
