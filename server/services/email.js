@@ -245,10 +245,18 @@ function shell({ title, eyebrow, heading, intro = '', body = '', cta, media = ''
        background="${SITE_URL}/email-bg.png"
        style="background-color:#0a0a0a;background-image:url('${SITE_URL}/email-bg.png');background-repeat:repeat;margin:0;padding:0;">
   <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="padding:0;background-color:#0a0a0a;">
-    <!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
-    <!-- Fluid, capped at 600. A fixed 600 runs off the side of a phone and
-         takes the price column with it, and these are read on phones.
-         Outlook ignores max-width, hence the conditional table above.
+    <!--[if mso]><table role="presentation" width="755" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+    <!-- Fluid, capped at 755 — the width of the Figma's content column, so
+         the designs can be held against a render at the same measure and
+         the lines wrap where they wrap in the file. 600 is the old safe
+         default and is what this was; it is narrower than every current
+         client's reading pane, and at 755 the type set here (10px meta,
+         8px prices) stops looking oversized next to the design.
+    
+         Still fluid, never fixed: a fixed width runs off the side of a
+         phone and takes the price column with it, and these are read on
+         phones. Outlook ignores max-width, hence the conditional table
+         above, which is why that one carries the number too.
     
          It carries the dark ground itself rather than letting the outer
          table show through. Transparent, it was readable only for as long
@@ -260,7 +268,7 @@ function shell({ title, eyebrow, heading, intro = '', body = '', cta, media = ''
          heading, which made it invisible; it was still legible only because
          it is also in the subject line. -->
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
-           bgcolor="#0a0a0a" class="bg-d" style="width:100%;max-width:600px;background-color:#0a0a0a;">
+           bgcolor="#0a0a0a" class="bg-d" style="width:100%;max-width:755px;background-color:#0a0a0a;">
 
       <tr><td align="center" style="padding:40px 24px 44px 24px;">
         <img src="${SITE_URL}/email-logo.png" width="200" alt="MORBEI" class="c-w"
