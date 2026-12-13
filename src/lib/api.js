@@ -202,6 +202,11 @@ export const feedbackAPI = {
 };
 
 export const authAPI = {
+    // Sign in through our server rather than the browser's direct call to
+    // Shopify. Throws with status 503 when the server has it switched off or
+    // cannot reach Shopify, which is the caller's signal to fall back.
+    login: (email, password) =>
+        apiFetch('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
     // Setting a password from the emailed link. Both are callable signed
     // out, which is the point — the customer cannot sign in yet, and the
     // unguessable token in the link is what stands in for a session.

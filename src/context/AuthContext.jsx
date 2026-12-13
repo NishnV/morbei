@@ -306,18 +306,50 @@ export function AuthProvider({ children }) {
       try {
         setError(null);
 
-        const data = await shopifyFetch({
-          query: CUSTOMER_ACCESS_TOKEN_CREATE_MUTATION,
-          variables: { input: { email, password } },
-        });
-
-        const errors = data.customerAccessTokenCreate.customerUserErrors;
-        if (errors && errors.length > 0) {
-          const msg = errors.map((e) => e.message).join('; ');
-          throw new Error(msg);
+        // Our server first, Shopify directly as the fallback.
+        //
+        // The server path exists so the password passes through us once,
+        // which is the precondition for keeping our own hash of it and
+        // eventually not needing Shopify for identity at all. It is off
+        // unless SERVER_LOGIN is set, and answers 503 when it is off or
+        // cannot reach Shopify.
+        //
+        // The fallback is what keeps this safe to turn on: login has never
+        // depended on our backend, and moving it there would have made a
+        // Railway outage mean nobody can sign in. With this, an outage just
+        // puts everyone back on the old path.
+        //
+        // Only 503 and a dead connection fall back. A 401 is a real answer
+        // about a real password — retrying it against Shopify would check
+        // the same wrong password twice and tell the customer nothing new.
+        let accessToken;
+        let expiresAt;
+        let viaServer = false;
+        try {
+          const out = await authAPI.login(email, password);
+          accessToken = out.accessToken;
+          expiresAt = out.expiresAt;
+          viaServer = true;
+        } catch (serverErr) {
+          const fallback = serverErr.status === 503 || serverErr.status === 0 || serverErr.offline;
+          if (!fallback) throw serverErr;
         }
 
-        const { accessToken, expiresAt } = data.customerAccessTokenCreate.customerAccessToken;
+        if (!viaServer) {
+          const data = await shopifyFetch({
+            query: CUSTOMER_ACCESS_TOKEN_CREATE_MUTATION,
+            variables: { input: { email, password } },
+          });
+
+          const errors = data.customerAccessTokenCreate.customerUserErrors;
+          if (errors && errors.length > 0) {
+            const msg = errors.map((e) => e.message).join('; ');
+            throw new Error(msg);
+          }
+
+          ({ accessToken, expiresAt } = data.customerAccessTokenCreate.customerAccessToken);
+        }
+
         saveToken(accessToken, expiresAt);
 
         const cust = await fetchCustomer();

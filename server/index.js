@@ -155,6 +155,20 @@ app.use('/api/auth', authLimiter);
 app.use('/api/auth/email/code', rateLimit({
     windowMs: 60 * 60 * 1000, max: 15, standardHeaders: true, legacyHeaders: false, message: limitMsg,
 }));
+// Login, keyed on the address being tried rather than the IP alone.
+// Indian carrier NAT and office Wi-Fi put many shoppers behind one address,
+// and the 60-per-15-minutes that covers the rest of /api/auth is sized for
+// verification codes: under it, a few households sharing an IP could lock
+// each other out of signing in. Keying on IP plus email keeps the brake on
+// guessing one account's password while leaving everyone else alone.
+app.use('/api/auth/login', rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+    keyGenerator: (req) => `${ipKeyGenerator(req)}:${String(req.body?.email || '').toLowerCase()}`,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: limitMsg,
+}));
 app.use('/api/contact', contactLimiter);
 app.use('/api/payment/create-order', checkoutLimiter);
 // Generous: a real session fires a handful of these, and Indian carrier NAT

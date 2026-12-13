@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { get, run } from '../db/pg.js';
 import { signToken, authenticate } from '../middleware/auth.js';
-import { getCustomerByToken, createCustomerViaStorefront } from '../services/shopify-storefront.js';
+import { getCustomerByToken, createCustomerViaStorefront, createCustomerAccessToken } from '../services/shopify-storefront.js';
 import { createCustomer } from '../services/shopify-admin.js';
 import { notifySlackError } from '../services/slack.js';
 import { domainAcceptsMail, suggestDomain } from '../services/email-domain.js';
@@ -518,6 +518,64 @@ router.post('/password-setup/complete', async (req, res) => {
         console.error('password setup failed:', err);
         notifySlackError('password setup failed', err).catch(() => {});
         return res.status(500).json({ error: 'Something went wrong. Please try again.' });
+    }
+});
+
+/**
+ * Sign in, through our server instead of the browser.
+ *
+ * Login has always gone straight from the browser to Shopify's Storefront
+ * API, which means the password never reaches us — and that is the single
+ * reason this store has no password hashes of its own and would lock every
+ * customer out the day it stops using Shopify for identity. Routing it
+ * through here is the precondition for fixing that. Nothing is hashed yet;
+ * this step only moves the path, so that it can be proved on its own.
+ *
+ * SHIPPED DARK. Off unless SERVER_LOGIN is "true", so deploying this
+ * changes nothing until someone decides otherwise, and turning it off again
+ * is one Railway variable rather than a frontend deploy.
+ *
+ * The client falls back to calling Shopify directly whenever this endpoint
+ * says it is disabled or cannot be reached. That is deliberate: it keeps
+ * login working if this server is down, which is the one thing moving the
+ * path would otherwise have made worse. 503 is the signal to fall back;
+ * 401 is a real answer about a real password and must not be retried, or a
+ * customer who mistyped would have it checked twice and read Shopify's
+ * error either way.
+ */
+const SERVER_LOGIN_ENABLED = process.env.SERVER_LOGIN === 'true';
+
+router.post('/login', async (req, res) => {
+    if (!SERVER_LOGIN_ENABLED) {
+        return res.status(503).json({ disabled: true });
+    }
+    try {
+        const email = String(req.body?.email || '').trim().toLowerCase();
+        const password = String(req.body?.password || '');
+        if (!email || !password) {
+            return res.status(400).json({ error: 'Enter your email and password.' });
+        }
+
+        const { token, errors } = await createCustomerAccessToken(email, password);
+
+        // Shopify's own wording, passed through. The customer should read
+        // exactly what they read before this moved.
+        if (!token) {
+            return res.status(401).json({
+                error: errors.map((e) => e.message).join('; ') || 'Incorrect email or password.',
+                codes: errors.map((e) => e.code).filter(Boolean),
+            });
+        }
+
+        return res.json({ accessToken: token.accessToken, expiresAt: token.expiresAt });
+    } catch (err) {
+        // Shopify unreachable, or answering in a shape we do not understand.
+        // 503 rather than 500 so the client falls back and signs the customer
+        // in the old way instead of showing them a failure we caused.
+        console.error('server-side login failed, client will fall back:', err.message);
+        notifySlackError('Server-side login failed; clients are falling back to Shopify', err)
+            .catch(() => {});
+        return res.status(503).json({ disabled: false, unavailable: true });
     }
 });
 

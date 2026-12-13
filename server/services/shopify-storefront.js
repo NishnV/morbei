@@ -16,6 +16,57 @@ const CUSTOMER_QUERY = `
 `;
 
 /**
+ * Exchange an email and password for a Shopify customer access token.
+ *
+ * The same mutation the browser has always called, moved behind our own
+ * server so the credential passes through once — which is what makes it
+ * possible to keep our own hash of it later, and so stop depending on
+ * Shopify for identity at all.
+ *
+ * Shopify's own wording is returned untouched. A customer who mistypes a
+ * password should read exactly what they read before this moved; inventing
+ * our own phrasing here would be a visible change to a flow that is
+ * supposed to be invisible.
+ *
+ * @returns {Promise<{token: {accessToken, expiresAt}|null, errors: Array}>}
+ */
+export async function createCustomerAccessToken(email, password) {
+    const url = `https://${SHOPIFY_DOMAIN}/api/${SHOPIFY_API_VERSION}/graphql.json`;
+    const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-Shopify-Storefront-Access-Token': STOREFRONT_TOKEN,
+        },
+        body: JSON.stringify({
+            query: `mutation($input: CustomerAccessTokenCreateInput!) {
+                customerAccessTokenCreate(input: $input) {
+                    customerAccessToken { accessToken expiresAt }
+                    customerUserErrors { code field message }
+                }
+            }`,
+            variables: { input: { email, password } },
+        }),
+    });
+
+    const body = await res.json().catch(() => ({}));
+    // A transport or schema failure is not a wrong password, and must not be
+    // reported as one: the caller falls back to the browser path on a throw,
+    // and would strand the customer if we turned this into "login failed".
+    if (!res.ok || body.errors) {
+        throw new Error(
+            `Storefront login call failed: ${res.status} ${JSON.stringify(body.errors || '').slice(0, 200)}`
+        );
+    }
+
+    const out = body?.data?.customerAccessTokenCreate;
+    return {
+        token: out?.customerAccessToken || null,
+        errors: out?.customerUserErrors || [],
+    };
+}
+
+/**
  * Validate a Shopify customer access token by looking the customer up.
  * Returns the customer object, or null if the token is invalid/expired.
  */
