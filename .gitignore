@@ -30,6 +30,11 @@ Thumbs.db
 .vite/
 .vscode/settings.json
 .claude/settings.local.json
+# Local tooling, not project code: the dev-server launch config a Claude
+# session writes, and the git worktrees it creates. A worktree directory
+# committed into the repo it is a worktree of is a loop nobody wants.
+.claude/launch.json
+.claude/worktrees/
 
 # Test output
 test-results/
