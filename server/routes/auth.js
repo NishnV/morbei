@@ -529,7 +529,12 @@ router.post('/password-reset/request', async (req, res) => {
             return res.status(502).json({ error: 'We could not send that email. Please try again shortly.' });
         }
 
-        return res.json({ sent: true, expiresInMinutes: RESET_TOKEN_TTL_MINUTES });
+        // Bare, exactly like the throttled and no-such-customer replies
+        // above. An extra field on the success case would have undone the
+        // whole point of answering identically: anyone could then have
+        // tested addresses against the customer list by watching for it.
+        // The lifetime the customer needs to know is in the email itself.
+        return res.json({ sent: true });
     } catch (err) {
         // Shopify unreachable, or the database is. 503 rather than 500 so the
         // client falls back to Shopify's own recovery instead of telling a
