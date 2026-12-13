@@ -522,14 +522,74 @@ router.post('/password-setup/complete', async (req, res) => {
 });
 
 /**
+ * Keep our own hash of a password Shopify has just confirmed.
+ *
+ * This is the whole point of moving login here. For an existing customer
+ * the sign-in form is the only moment their password is ever in our hands,
+ * and Shopify answering with a token is proof it is the right one. Taking a
+ * hash here fills the table as people come back on their own schedule,
+ * which is the alternative to mailing every customer a reset link on
+ * migration day — a mass mail indistinguishable from a phishing campaign,
+ * that strands anyone whose address was mistyped.
+ *
+ * WHAT IS STORED IS A HASH. The plaintext is not written, logged or passed
+ * anywhere else, and the catch below deliberately prints only err.message
+ * rather than the error object, which was constructed from a password
+ * operation.
+ *
+ * Rehashed on every sign-in rather than written once, because a customer who
+ * resets their password through Shopify changes it somewhere we never see.
+ * A hash kept from an earlier password would verify the wrong one on the day
+ * this table becomes the authority, which is the one failure this whole
+ * exercise exists to prevent. Verifying the stored hash first would cost the
+ * same scrypt work as replacing it, so there is nothing to save.
+ *
+ * Bounded, because each scrypt call holds ~64 MB (see SCRYPT_COST) and a
+ * burst of sign-ins could otherwise exhaust a small Railway container.
+ * Over the limit the capture is simply skipped: it is opportunistic, and the
+ * customer's next sign-in picks it up.
+ */
+const HASH_CAPTURE_LIMIT = Number(process.env.HASH_CAPTURE_LIMIT) || 2;
+let hashCapturesInFlight = 0;
+
+async function captureLoginPassword(email, password) {
+    if (hashCapturesInFlight >= HASH_CAPTURE_LIMIT) return;
+    hashCapturesInFlight += 1;
+    try {
+        const hash = await hashPassword(password);
+        // The row usually exists — /shopify-login upserts it — but not for a
+        // customer created in the Shopify admin who has never signed in, so
+        // insert it here if needed.
+        //
+        // password and token_version are deliberately untouched on conflict.
+        // They belong to /shopify-login's guest-claim logic: a row still
+        // marked '!guest' has to stay that way until the exchange that
+        // follows this login sees it and invalidates the guest tokens.
+        await run(
+            `INSERT INTO users (email, password, password_hash, password_hash_set_at)
+             VALUES ($1, '!shopify', $2, now())
+             ON CONFLICT (email) DO UPDATE SET
+                password_hash = EXCLUDED.password_hash,
+                password_hash_set_at = now()`,
+            [email, hash]
+        );
+    } catch (err) {
+        console.error(`Could not store a password hash after login: ${err.message}`);
+    } finally {
+        hashCapturesInFlight -= 1;
+    }
+}
+
+/**
  * Sign in, through our server instead of the browser.
  *
  * Login has always gone straight from the browser to Shopify's Storefront
  * API, which means the password never reaches us — and that is the single
  * reason this store has no password hashes of its own and would lock every
  * customer out the day it stops using Shopify for identity. Routing it
- * through here is the precondition for fixing that. Nothing is hashed yet;
- * this step only moves the path, so that it can be proved on its own.
+ * through here is what fixes that: every successful sign-in now leaves a
+ * hash behind (see captureLoginPassword), so the table fills itself as
+ * customers come back, with no reset mail to anyone.
  *
  * SHIPPED DARK. Off unless SERVER_LOGIN is "true", so deploying this
  * changes nothing until someone decides otherwise, and turning it off again
@@ -567,7 +627,16 @@ router.post('/login', async (req, res) => {
             });
         }
 
-        return res.json({ accessToken: token.accessToken, expiresAt: token.expiresAt });
+        res.json({ accessToken: token.accessToken, expiresAt: token.expiresAt });
+
+        // After the response on purpose: hashing takes ~100 ms, and the
+        // customer should not wait for a write that is for our benefit, not
+        // theirs. Not awaited, and it swallows its own errors, so nothing
+        // here can turn a good sign-in into a failed one.
+        captureLoginPassword(email, password).catch((hashErr) => {
+            console.error(`Password hash capture rejected unexpectedly: ${hashErr.message}`);
+        });
+        return;
     } catch (err) {
         // Shopify unreachable, or answering in a shape we do not understand.
         // 503 rather than 500 so the client falls back and signs the customer
