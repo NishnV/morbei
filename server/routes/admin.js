@@ -475,6 +475,40 @@ function lineValuePaise(itemsJson, variantId) {
 }
 
 /**
+ * What the customer actually bought, from the order's stored lines.
+ *
+ * An exchange row only records the size the customer is asking for. Without
+ * the one they already have, "WANTS SIZE L" on the dashboard says nothing
+ * about whether that is a size up, a size down, or the same size in a
+ * different colour — and the person packing it has to open the original
+ * order to find out.
+ *
+ * Read off the line matching the returned variant, so it is the size on that
+ * specific item rather than the first one in the order.
+ */
+function orderedOptionsFor(itemsJson, variantId) {
+    try {
+        const line = JSON.parse(itemsJson || '[]').find((i) => i.variantId === variantId);
+        if (!line) return null;
+        const opts = (line.selectedOptions || [])
+            .map((o) => o.value)
+            .filter((v) => v && String(v).toLowerCase() !== 'default title');
+        return opts.length ? opts.join(' / ') : null;
+    } catch { return null; }
+}
+
+/** Just the size, when the line records one — for "M to L" in a sentence. */
+function orderedSizeFor(itemsJson, variantId) {
+    try {
+        const line = JSON.parse(itemsJson || '[]').find((i) => i.variantId === variantId);
+        const size = (line?.selectedOptions || []).find(
+            (o) => String(o.name || '').toLowerCase() === 'size'
+        );
+        return size?.value || null;
+    } catch { return null; }
+}
+
+/**
  * What this line is worth, bounded by what is actually left on the payment.
  *
  * This used to return null whenever the line was worth more than the whole
@@ -529,6 +563,10 @@ router.get('/returns', async (req, res) => {
                 details: r.details,
                 resolution: r.resolution,
                 exchangeSize: r.exchange_size,
+                // What they already have, so the dashboard can show the swap
+                // as a pair rather than half of one.
+                orderedOptions: r.order_id ? orderedOptionsFor(r.order_items, r.variant_id) : null,
+                orderedSize: r.order_id ? orderedSizeFor(r.order_items, r.variant_id) : null,
                 replacementOrderNumber: r.replacement_order_number,
                 comments: r.comments,
                 media: JSON.parse(r.media || '[]'),
@@ -990,6 +1028,9 @@ router.post('/returns/:id', async (req, res) => {
                     orderNumber: row.shopify_order_number,
                     product: row.product_title,
                     size: row.exchange_size,
+                    // The size they already have, read off the returned line,
+                    // so the email can state the swap rather than half of it.
+                    orderedSize: orderedSizeFor(order?.items, row.variant_id),
                     replacementOrderNumber: newNumber,
                 }).catch((err) => console.error('exchange email failed:', err.message));
                 return res.json({ id, status: 'exchanged', replacementOrderNumber: newNumber, sent: label });

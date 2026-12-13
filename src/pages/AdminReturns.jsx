@@ -121,7 +121,22 @@ const AdminReturns = ({ token }) => {
                     <dl className="ret-meta">
                         <div><dt>WANTS</dt><dd>{RESOLUTION_LABELS[r.resolution] || r.resolution}</dd></div>
                         <div><dt>REASON</dt><dd>{r.reasons.map((x) => REASON_LABELS[x] || x).join(', ')}</dd></div>
-                        {r.exchangeSize && <div><dt>WANTS SIZE</dt><dd>{r.exchangeSize}</dd></div>}
+                        {/* Both halves of the swap, side by side. "WANTS SIZE L"
+                            on its own says nothing about whether that is a size
+                            up, a size down, or the same size in another colour,
+                            and whoever packs it had to open the original order
+                            to find out. */}
+                        {r.orderedOptions && <div><dt>ORDERED</dt><dd>{r.orderedOptions}</dd></div>}
+                        {r.exchangeSize && (
+                            <div>
+                                <dt>WANTS SIZE</dt>
+                                <dd>
+                                    {r.orderedSize && r.orderedSize !== r.exchangeSize
+                                        ? `${r.orderedSize} → ${r.exchangeSize}`
+                                        : r.exchangeSize}
+                                </dd>
+                            </div>
+                        )}
                         {r.replacementOrderNumber && <div><dt>REPLACEMENT</dt><dd>#{r.replacementOrderNumber}</dd></div>}
                         <div>
                             <dt>REFUNDABLE</dt>

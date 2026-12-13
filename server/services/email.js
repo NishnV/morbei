@@ -1097,7 +1097,15 @@ const RETURN_COPY = {
     exchanged: {
         subject: (n) => `Your replacement is on its way — order #${n}`,
         heading: 'REPLACEMENT ON ITS WAY',
-        body: (d) => `We have raised a replacement${d.replacementOrderNumber ? ` as order <strong>#${esc(d.replacementOrderNumber)}</strong>` : ''}${d.size ? ` in size <strong>${esc(d.size)}</strong>` : ''}. There is nothing more to pay. We will send tracking as soon as it ships.`,
+        // Both sizes when we know both, so the customer can check we
+        // understood the swap before the parcel arrives. "in size L" alone
+        // reads the same whether they asked to go up, down, or nowhere.
+        body: (d) => {
+            const swap = d.orderedSize && d.size && d.orderedSize !== d.size
+                ? ` in size <strong>${esc(d.size)}</strong> to replace the <strong>${esc(d.orderedSize)}</strong> you ordered`
+                : d.size ? ` in size <strong>${esc(d.size)}</strong>` : '';
+            return `We have raised a replacement${d.replacementOrderNumber ? ` as order <strong>#${esc(d.replacementOrderNumber)}</strong>` : ''}${swap}. There is nothing more to pay. We will send tracking as soon as it ships.`;
+        },
     },
 };
 
