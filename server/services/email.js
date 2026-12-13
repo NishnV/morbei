@@ -900,6 +900,56 @@ export async function sendPasswordSetup({ email, firstName, link, expiresInDays 
     });
 }
 
+/**
+ * "You asked to reset your password" — our own, not Shopify's.
+ *
+ * Shopify's recovery mail generates a link into the Online Store, which this
+ * headless build does not serve, so it only ever worked because somebody
+ * hand-edited a notification template in the Shopify admin to point here.
+ * That template is an undocumented dependency nobody would think to check,
+ * and it disappears the day the shop leaves Shopify. This replaces it.
+ *
+ * The link is built here rather than by the caller because SITE_URL already
+ * lives in this file, and a reset link written against a development origin
+ * would be a dead link in a real customer's inbox.
+ */
+export async function sendPasswordReset({ email, firstName, token, expiresInMinutes }) {
+    const name = String(firstName || '').trim();
+    const minutes = Number(expiresInMinutes) || 60;
+    const link = `${SITE_URL}/account/new-password?t=${encodeURIComponent(token)}`;
+
+    const para = (text) => `<tr><td style="padding:0 8px 24px;">
+        <p class="c-m" style="margin:0;color:#8a8a8a;font-family:${FONT_SANS};
+                  font-size:11px;line-height:21px;letter-spacing:0.08em;text-align:center;">${text}</p></td></tr>`;
+
+    await deliver({
+        from: STORE_FROM,
+        to: email,
+        replyTo: STORE_EMAIL || undefined,
+        subject: 'Reset your MORBEI password',
+        html: shell({
+            title: 'Reset your MORBEI password',
+            heading: name ? `HELLO ${esc(name.toUpperCase())}` : 'RESET YOUR PASSWORD',
+            intro: 'A PASSWORD RESET WAS REQUESTED FOR YOUR ACCOUNT',
+            body: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+                  style="margin-top:30px;">
+    <tr><td style="height:30px;line-height:30px;font-size:0;">&nbsp;</td></tr>
+    ${para('Use the link below to choose a new password. Your current password keeps '
+        + 'working until you do.')}
+    ${para(`The link works once and stops working after ${minutes} minutes, so that an old `
+        + `email left in an inbox does not remain a way into your account.`)}
+    ${para('<strong class="c-w" style="color:#ffffff;">We will never ask you for your '
+        + 'existing password, a payment detail, or any personal information by email.</strong> '
+        + 'This message only ever asks you to choose a new password on our own site.')}
+    ${para(`If you did not ask for this, you can ignore it — nothing changes unless the link `
+        + `is used. Any doubt at all, write to us at ${esc(STORE_EMAIL || '')} instead of clicking.`)}
+</table>`,
+            cta: { label: 'CHOOSE A NEW PASSWORD', href: link },
+            footerNote: 'You are receiving this because a password reset was requested for your MORBEI account.',
+        }),
+    });
+}
+
 export async function sendAccountWelcome({ email, firstName }) {
     // Null unless Shopify confirms the code exists and is active, and the
     // wording comes from the discount itself — a code worth 5% and an email

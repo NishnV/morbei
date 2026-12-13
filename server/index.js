@@ -169,6 +169,13 @@ app.use('/api/auth/login', rateLimit({
     legacyHeaders: false,
     message: limitMsg,
 }));
+// Password reset, which posts mail to an address a stranger chose — the same
+// hazard as the verification code, so the same shape of limit. The per-address
+// budget in routes/auth.js is the real control (it survives a restart and
+// cannot be dodged by changing IP); this bounds one source's total.
+app.use('/api/auth/password-reset/request', rateLimit({
+    windowMs: 60 * 60 * 1000, max: 15, standardHeaders: true, legacyHeaders: false, message: limitMsg,
+}));
 app.use('/api/contact', contactLimiter);
 app.use('/api/payment/create-order', checkoutLimiter);
 // Generous: a real session fires a handful of these, and Indian carrier NAT

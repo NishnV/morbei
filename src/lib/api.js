@@ -207,9 +207,16 @@ export const authAPI = {
     // cannot reach Shopify, which is the caller's signal to fall back.
     login: (email, password) =>
         apiFetch('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
-    // Setting a password from the emailed link. Both are callable signed
-    // out, which is the point — the customer cannot sign in yet, and the
-    // unguessable token in the link is what stands in for a session.
+    // Ask for a reset link. Like login, a 503 means the server has this
+    // switched off or cannot reach Shopify, and the caller falls back to
+    // Shopify's own recovery. Answers the same way whether or not the
+    // address has an account, so there is nothing here to read off.
+    passwordResetRequest: (email) =>
+        apiFetch('/auth/password-reset/request', { method: 'POST', body: JSON.stringify({ email }) }),
+    // Setting a password from an emailed link — the migration email's and the
+    // reset email's both land here. Both are callable signed out, which is
+    // the point: the customer cannot sign in yet, and the unguessable token
+    // in the link is what stands in for a session.
     passwordSetupCheck: (token) =>
         apiFetch('/auth/password-setup/check', { method: 'POST', body: JSON.stringify({ token }) }),
     passwordSetupComplete: (token, password) =>

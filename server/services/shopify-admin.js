@@ -307,16 +307,26 @@ export async function createCustomer({ email, password, firstName, lastName, pho
  * than a throw: an address in our users table with no Shopify customer behind
  * it is a data problem to report, not an exception for the caller to catch.
  */
-export async function setCustomerPassword(email, password) {
+/**
+ * The Shopify customer with exactly this address, or null.
+ *
+ * search.json matches loosely — it will answer with near misses and with
+ * matches on other fields — so the address is confirmed rather than assumed.
+ * Acting on a near miss would mean operating on one customer's account in
+ * response to another's request, which on the password path is account
+ * takeover.
+ */
+export async function findCustomerByEmail(email) {
     const found = await adminFetch(
         `customers/search.json?query=${encodeURIComponent(`email:${email}`)}`
     );
-    // search.json matches loosely, so the address is confirmed rather than
-    // assumed: setting a password on a near-miss would hand one customer
-    // control of another's account.
-    const customer = (found.customers || []).find(
-        (c) => String(c.email || '').toLowerCase() === email.toLowerCase()
-    );
+    return (found.customers || []).find(
+        (c) => String(c.email || '').toLowerCase() === String(email).toLowerCase()
+    ) || null;
+}
+
+export async function setCustomerPassword(email, password) {
+    const customer = await findCustomerByEmail(email);
     if (!customer) return null;
 
     await adminFetch(`customers/${customer.id}.json`, {

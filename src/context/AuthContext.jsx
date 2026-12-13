@@ -392,11 +392,30 @@ export function AuthProvider({ children }) {
   /**
    * Send a password recovery email.
    *
+   * Our server first, Shopify's customerRecover as the fallback — the same
+   * shape as login, and for the same reason. The server path mails a link to
+   * a page this site actually serves; Shopify's mails a link into the Online
+   * Store, which this headless build does not, and only lands anywhere
+   * because of a hand-edited notification template in the Shopify admin.
+   *
+   * Off unless SERVER_PASSWORD_RESET is set, and answers 503 when it is off
+   * or cannot reach Shopify. Only 503 and a dead connection fall back; a 400
+   * is a real answer about a malformed address, and a 502 means our mail
+   * failed, which Shopify's recovery would not fix.
+   *
    * @param {string} email
    */
   const recoverPassword = useCallback(async (email) => {
     try {
       setError(null);
+
+      try {
+        await authAPI.passwordResetRequest(email);
+        return;
+      } catch (serverErr) {
+        const fallback = serverErr.status === 503 || serverErr.status === 0 || serverErr.offline;
+        if (!fallback) throw serverErr;
+      }
 
       const data = await shopifyFetch({
         query: CUSTOMER_RECOVER_MUTATION,

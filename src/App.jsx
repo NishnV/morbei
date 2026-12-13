@@ -80,6 +80,7 @@ const ROUTE_TITLES = [
   [/^\/privacy/, 'PRIVACY POLICY | MORBEI'],
   [/^\/terms/, 'TERMS | MORBEI'],
   [/^\/unsubscribe/, 'EMAIL PREFERENCES | MORBEI'],
+  [/^\/account\/new-password/, 'RESET PASSWORD | MORBEI'],
   [/^\/account\/reset/, 'RESET PASSWORD | MORBEI'],
 ];
 
@@ -247,9 +248,17 @@ const AppContent = () => {
           <Route path="/privacy" element={<PrivacyPolicy />} />
           <Route path="/terms" element={<Terms />} />
           <Route path="/unsubscribe" element={<Unsubscribe />} />
+          {/* Landing page for the reset link in our own recovery email. Same
+              component and same endpoints as the migration email's link —
+              choosing a password is one act however the link was triggered —
+              with only the copy for an expired link differing, because this
+              customer can ask for another one themselves. */}
+          <Route path="/account/new-password" element={<SetPassword reset />} />
           {/* Landing pages for the reset link in Shopify's recovery email.
-              The query-string form is what our notification template sends;
-              the path form matches the URL Shopify generates natively. */}
+              Kept for links already sitting in inboxes, and as the fallback
+              while SERVER_PASSWORD_RESET is off. The query-string form is what
+              our notification template sends; the path form matches the URL
+              Shopify generates natively. */}
           <Route path="/account/reset" element={<ResetPassword />} />
           <Route path="/account/reset/:customerId/:resetToken" element={<ResetPassword />} />
           <Route path="*" element={<NotFound />} />

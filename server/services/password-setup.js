@@ -24,6 +24,12 @@ import { get, run } from '../db/pg.js';
 
 const TTL_DAYS = 14;
 
+// A reset link is asked for by someone who is at the form now, so it does not
+// need to outlive the session that requested it. An hour covers a slow inbox
+// without leaving a key sitting in a mailbox for a fortnight.
+const RESET_TTL_MINUTES = 60;
+const RESET_WINDOW_MINUTES = 60;
+
 /** Long enough that guessing is not a strategy; URL-safe. */
 function newToken() {
     return crypto.randomBytes(32).toString('base64url');
@@ -111,4 +117,68 @@ export async function releaseSetupToken(token) {
     );
 }
 
+/**
+ * Mint a link token for a customer who asked to reset their password.
+ *
+ * Same table and same single-use rule as the setup link, because they are
+ * the same act: prove you can read the inbox, then choose a password. What
+ * differs is who started it. A setup link goes out unprompted, so it has to
+ * survive a fortnight of being ignored; a reset was asked for seconds ago by
+ * someone sitting in front of the form, and an hour is generous for that.
+ * The shorter life matters because a reset link is the thing an attacker
+ * with inbox access actually wants.
+ *
+ * Sharing one table means an address has at most one live password link at a
+ * time: asking for a reset retires a pending setup link and the other way
+ * round. That is the property worth having — two live links into one account
+ * is one more than anybody needs.
+ *
+ * Earlier unused tokens are marked used rather than deleted, which both
+ * invalidates them and keeps the send history that resetSendBudget reads.
+ */
+export async function issueResetToken(email) {
+    const token = newToken();
+    await run(
+        'UPDATE password_setup_tokens SET used_at = now() WHERE email = $1 AND used_at IS NULL',
+        [email]
+    );
+    await run(
+        `INSERT INTO password_setup_tokens (token_hash, email, expires_at, sent_at)
+         VALUES ($1, $2, now() + make_interval(mins => $3::int), now())`,
+        [hash(token), email, RESET_TTL_MINUTES]
+    );
+    return token;
+}
+
+/**
+ * How recently, and how often, we have mailed a reset link to this address.
+ *
+ * Per address and in Postgres, not per IP and in memory: the IP limit in
+ * index.js bounds what one source can send in total, but the thing being
+ * protected here is a particular customer's inbox, and anyone can change IP.
+ * This survives a restart and cannot be dodged.
+ *
+ * Reads the send history this table keeps rather than a counter of its own,
+ * which is why issueResetToken retires old rows instead of deleting them.
+ *
+ * @returns {Promise<{secondsSinceLast: number|null, sentInWindow: number}>}
+ */
+export async function resetSendBudget(email) {
+    const row = await get(
+        `SELECT count(*)::int AS sent_in_window,
+                EXTRACT(EPOCH FROM (now() - max(sent_at)))::int AS seconds_since_last
+           FROM password_setup_tokens
+          WHERE email = $1
+            AND sent_at > now() - make_interval(mins => $2::int)`,
+        [email, RESET_WINDOW_MINUTES]
+    );
+    return {
+        secondsSinceLast: row?.seconds_since_last ?? null,
+        sentInWindow: row?.sent_in_window || 0,
+    };
+}
+
 export const SETUP_TOKEN_TTL_DAYS = TTL_DAYS;
+export const RESET_TOKEN_TTL_MINUTES = RESET_TTL_MINUTES;
+export const RESET_RESEND_SECONDS = 60;
+export const RESET_MAX_PER_WINDOW = 5;

@@ -17,8 +17,17 @@ import './SetPassword.css';
  * form is shown, so nobody types a password into a page that was going to
  * reject it, and the address it belongs to is displayed so that a link
  * forwarded to the wrong person is obvious to that person.
+ *
+ * Also the landing page for our own password-reset email, mounted at
+ * /account/new-password with `reset`. The act is identical — prove you can
+ * read the inbox, then choose a password — and one tested page is worth more
+ * than two that drift. The only thing that differs is what to do about an
+ * expired link: a customer who asked for a reset can simply ask again, while
+ * one who was sent a migration link has nothing to ask from.
+ *
+ * @param {{reset?: boolean}} props
  */
-const SetPassword = () => {
+const SetPassword = ({ reset = false }) => {
     const [searchParams] = useSearchParams();
     const token = searchParams.get('t') || '';
 
@@ -76,9 +85,9 @@ const SetPassword = () => {
 
     return (
         <div className="sp-page">
-            <Seo title="SET YOUR PASSWORD | MORBEI" noindex />
+            <Seo title={reset ? 'RESET PASSWORD | MORBEI' : 'SET YOUR PASSWORD | MORBEI'} noindex />
             <div className="sp-box">
-                <h1 className="sp-title">SET YOUR PASSWORD</h1>
+                <h1 className="sp-title">{reset ? 'CHOOSE A NEW PASSWORD' : 'SET YOUR PASSWORD'}</h1>
                 <div className="sp-rule" />
 
                 {state === 'checking' && <p className="sp-body">CHECKING YOUR LINK…</p>}
@@ -90,10 +99,21 @@ const SetPassword = () => {
                             single use, which is what stops an old email in an inbox from
                             remaining a way into your account.
                         </p>
-                        <p className="sp-body">
-                            Write to us and we will send a fresh one.
-                        </p>
-                        <Link className="sp-link" to="/contact">CONTACT US</Link>
+                        {reset ? (
+                            <>
+                                <p className="sp-body">
+                                    Ask for another from the sign-in page and we will send a fresh one.
+                                </p>
+                                <Link className="sp-link" to="/profile">BACK TO SIGN IN</Link>
+                            </>
+                        ) : (
+                            <>
+                                <p className="sp-body">
+                                    Write to us and we will send a fresh one.
+                                </p>
+                                <Link className="sp-link" to="/contact">CONTACT US</Link>
+                            </>
+                        )}
                     </>
                 )}
 
@@ -102,7 +122,7 @@ const SetPassword = () => {
                         <p className="sp-body">
                             Your password is set. You can sign in with it now.
                         </p>
-                        <Link className="sp-link" to="/login">SIGN IN</Link>
+                        <Link className="sp-link" to="/profile">SIGN IN</Link>
                     </>
                 )}
 

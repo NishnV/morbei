@@ -6,9 +6,13 @@ import { createCustomer } from '../services/shopify-admin.js';
 import { notifySlackError } from '../services/slack.js';
 import { domainAcceptsMail, suggestDomain } from '../services/email-domain.js';
 import { hashPassword } from '../services/password.js';
-import { emailForToken, consumeSetupToken, releaseSetupToken } from '../services/password-setup.js';
-import { setCustomerPassword } from '../services/shopify-admin.js';
-import { sendVerificationCode, sendAccountWelcome } from '../services/email.js';
+import {
+    emailForToken, consumeSetupToken, releaseSetupToken,
+    issueResetToken, resetSendBudget,
+    RESET_TOKEN_TTL_MINUTES, RESET_RESEND_SECONDS, RESET_MAX_PER_WINDOW,
+} from '../services/password-setup.js';
+import { setCustomerPassword, findCustomerByEmail } from '../services/shopify-admin.js';
+import { sendVerificationCode, sendAccountWelcome, sendPasswordReset } from '../services/email.js';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 
@@ -440,6 +444,109 @@ router.post('/signup', async (req, res) => {
  * GET-shaped check first so the page can tell someone with a dead link
  * before they have typed a password into it.
  */
+/**
+ * "I forgot my password" — handled here instead of by Shopify.
+ *
+ * The flow it replaces barely worked. Shopify's customerRecover mails a link
+ * into the Online Store, which this headless build does not serve, so a
+ * customer only ever landed anywhere because somebody hand-edited a
+ * notification template in the Shopify admin to point at /account/reset.
+ * That template is an undocumented dependency, invisible in this repository,
+ * and it goes away with Shopify.
+ *
+ * It also matters for the migration. While a reset happens at Shopify, a
+ * customer can change their password somewhere we never see, which is why
+ * the login path rehashes on every sign-in instead of once. Once a reset
+ * comes through here, a password change is ours too, and our hash can be
+ * trusted rather than merely refreshed.
+ *
+ * SHIPPED DARK, on its own flag rather than SERVER_LOGIN's, so this can be
+ * proved and rolled back without touching sign-in. Off, it answers 503 and
+ * the client falls back to Shopify's recovery exactly as before.
+ *
+ * ENUMERATION. The reply is identical whether or not the address has an
+ * account, and identical whether or not a send was throttled — a 429 that
+ * only ever follows a real account is itself the answer. The one case that
+ * does answer differently is our own mail failing, which is discussed below.
+ */
+const SERVER_PASSWORD_RESET_ENABLED = process.env.SERVER_PASSWORD_RESET === 'true';
+
+router.post('/password-reset/request', async (req, res) => {
+    if (!SERVER_PASSWORD_RESET_ENABLED) {
+        return res.status(503).json({ disabled: true });
+    }
+
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    // A malformed address says nothing about who has an account, so this one
+    // is safe to answer honestly.
+    if (!EMAIL_RE.test(email) || email.length > 254) {
+        return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+
+    try {
+        // Per address, before anything expensive. Silently, because the
+        // customer's first link is already valid and on its way, and because
+        // a visible refusal would mark the address as one that has an
+        // account. Logged so a real complaint is still diagnosable.
+        const { secondsSinceLast, sentInWindow } = await resetSendBudget(email);
+        const tooSoon = secondsSinceLast !== null && secondsSinceLast < RESET_RESEND_SECONDS;
+        if (tooSoon || sentInWindow >= RESET_MAX_PER_WINDOW) {
+            console.warn(
+                `Reset link not sent — ${tooSoon ? 'asked again too soon' : 'hourly limit reached'} `
+                + `for one address (${sentInWindow} in the window)`
+            );
+            return res.json({ sent: true });
+        }
+
+        // Shopify is still the account system, so it decides who has one.
+        // An address with no customer gets no mail and the same reply: this
+        // endpoint must not become a way to post mail to strangers, which is
+        // what sending to anything typed into the form would make it.
+        const customer = await findCustomerByEmail(email);
+        if (!customer) return res.json({ sent: true });
+
+        const token = await issueResetToken(email);
+        try {
+            await sendPasswordReset({
+                email,
+                firstName: customer.first_name || '',
+                token,
+                expiresInMinutes: RESET_TOKEN_TTL_MINUTES,
+            });
+        } catch (mailErr) {
+            // Answering 502 here does reveal that the address has an account,
+            // because an address without one never reaches this line. That
+            // oracle only exists while our own mail is broken, it is not
+            // something an attacker can bring about, and the alternative is
+            // telling a customer their link is coming when it is not and
+            // leaving them watching an empty inbox. Reported loudly so the
+            // window is short.
+            console.error(`Password reset email failed for one customer: ${mailErr.message}`);
+            notifySlackError(
+                'A password reset email could not be sent',
+                new Error(`sendPasswordReset failed for one customer: ${mailErr.message}`)
+            ).catch(() => {});
+            return res.status(502).json({ error: 'We could not send that email. Please try again shortly.' });
+        }
+
+        return res.json({ sent: true, expiresInMinutes: RESET_TOKEN_TTL_MINUTES });
+    } catch (err) {
+        // Shopify unreachable, or the database is. 503 rather than 500 so the
+        // client falls back to Shopify's own recovery instead of telling a
+        // customer who has forgotten their password that they are stuck.
+        console.error('server-side password reset failed, client will fall back:', err.message);
+        notifySlackError('Server-side password reset failed; clients are falling back to Shopify', err)
+            .catch(() => {});
+        return res.status(503).json({ disabled: false, unavailable: true });
+    }
+});
+
+/**
+ * The landing pages for both kinds of password link — the migration email's
+ * and the reset email's — share these two endpoints, because the act is the
+ * same: prove you can read the inbox, then choose a password. One tested
+ * path is worth more than two that drift.
+ */
 router.post('/password-setup/check', async (req, res) => {
     try {
         const email = await emailForToken(req.body?.token);
@@ -503,11 +610,19 @@ router.post('/password-setup/complete', async (req, res) => {
         // us one more person to email at cutover.
         try {
             const hash = await hashPassword(password);
+            // Upsert, not an UPDATE. A customer created in the Shopify admin
+            // who has never signed in has no row here, and an UPDATE would
+            // match nothing and silently drop the hash for exactly the people
+            // this migration is for.
             await run(
-                `UPDATE users SET password_hash = $1, password_hash_set_at = now(),
-                        password = CASE WHEN password = '!guest' THEN '!shopify' ELSE password END
-                  WHERE email = $2`,
-                [hash, email]
+                `INSERT INTO users (email, password, password_hash, password_hash_set_at)
+                 VALUES ($1, '!shopify', $2, now())
+                 ON CONFLICT (email) DO UPDATE SET
+                    password_hash = EXCLUDED.password_hash,
+                    password_hash_set_at = now(),
+                    password = CASE WHEN users.password = '!guest' THEN '!shopify'
+                                    ELSE users.password END`,
+                [email, hash]
             );
         } catch (hashErr) {
             console.error(`Could not store a password hash after setup: ${hashErr.message}`);
