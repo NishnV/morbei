@@ -497,6 +497,41 @@ function orderedOptionsFor(itemsJson, variantId) {
     } catch { return null; }
 }
 
+/**
+ * Email the customer about a return, carrying the order's own line for it.
+ *
+ * The return emails follow the shipped design, which leads with the
+ * garment's row — photo, title, options, quantity — and the order already
+ * holds exactly that, so it is read from there rather than refetched from
+ * Shopify. SELECT *, not the items column alone: a narrow select is how an
+ * order email once told a customer her dress cost RS. 0.
+ *
+ * Fire-and-forget, like every call site it replaces. A lookup that fails
+ * falls back to the title on the return row; a send that fails is logged.
+ * Neither can undo the status change the caller has already committed.
+ */
+function notifyReturn(kind, row, extra = {}) {
+    (async () => {
+        let line = null;
+        try {
+            const order = row.order_id
+                ? await get('SELECT * FROM orders WHERE id = $1', [row.order_id])
+                : null;
+            line = JSON.parse(order?.items || '[]').find((i) => i.variantId === row.variant_id) || null;
+        } catch (err) {
+            console.error(`return ${kind} email: could not read the order line:`, err.message);
+        }
+        await sendReturnUpdate(kind, {
+            to: row.email,
+            name: row.full_name,
+            orderNumber: row.shopify_order_number,
+            product: row.product_title,
+            line,
+            ...extra,
+        });
+    })().catch((err) => console.error(`return ${kind} email failed:`, err.message));
+}
+
 /** Just the size, when the line records one — for "M to L" in a sentence. */
 function orderedSizeFor(itemsJson, variantId) {
     try {
@@ -636,16 +671,12 @@ router.post('/returns/:id', async (req, res) => {
             if (!claimed.rowCount) {
                 return res.status(409).json({ error: `Already ${row.status}` });
             }
-            sendReturnUpdate(action === 'approve' ? 'approved' : 'rejected', {
-                to: row.email,
-                name: row.full_name,
-                orderNumber: row.shopify_order_number,
-                product: row.product_title,
+            notifyReturn(action === 'approve' ? 'approved' : 'rejected', row, {
                 note: typeof note === 'string' ? note : '',
                 // Decides which approval the customer reads: post it to us, or
                 // wait for the pickup we are booking.
                 selfShip: Boolean(selfShip),
-            }).catch((err) => console.error(`return ${next} email failed:`, err.message));
+            });
             return res.json({ id, status: next });
         }
 
@@ -669,14 +700,7 @@ router.post('/returns/:id', async (req, res) => {
             );
             if (!claimed.rowCount) return res.status(409).json({ error: `Already ${row.status}` });
 
-            sendReturnUpdate('in_transit', {
-                to: row.email,
-                name: row.full_name,
-                orderNumber: row.shopify_order_number,
-                product: row.product_title,
-                returnCarrier: c,
-                returnAwb: a,
-            }).catch((err) => console.error('return in_transit email failed:', err.message));
+            notifyReturn('in_transit', row, { returnCarrier: c, returnAwb: a });
             return res.json({ id, status: 'in_transit', returnCarrier: c, returnAwb: a });
         }
 
@@ -693,12 +717,7 @@ router.post('/returns/:id', async (req, res) => {
             );
             if (!claimed.rowCount) return res.status(409).json({ error: `Already ${row.status}` });
 
-            sendReturnUpdate('arrived', {
-                to: row.email,
-                name: row.full_name,
-                orderNumber: row.shopify_order_number,
-                product: row.product_title,
-            }).catch((err) => console.error('return arrived email failed:', err.message));
+            notifyReturn('arrived', row);
             return res.json({ id, status: 'received' });
         }
 
@@ -720,14 +739,10 @@ router.post('/returns/:id', async (req, res) => {
             );
             if (!claimed.rowCount) return res.status(409).json({ error: `Already ${row.status}` });
 
-            sendReturnUpdate('inspection_failed', {
-                to: row.email,
-                name: row.full_name,
-                orderNumber: row.shopify_order_number,
-                product: row.product_title,
+            notifyReturn('inspection_failed', row, {
                 note: inspectionNote,
                 returnAwb: typeof awb === 'string' ? awb.trim() : '',
-            }).catch((err) => console.error('inspection_failed email failed:', err.message));
+            });
             return res.json({ id, status: 'inspection_failed' });
         }
 
@@ -839,13 +854,7 @@ router.post('/returns/:id', async (req, res) => {
                     });
                 }
 
-                sendReturnUpdate('refunded', {
-                    to: row.email,
-                    name: row.full_name,
-                    orderNumber: row.shopify_order_number,
-                    product: row.product_title,
-                    amount: (amount / 100).toFixed(2),
-                }).catch((err) => console.error('refund email failed:', err.message));
+                notifyReturn('refunded', row, { amount: (amount / 100).toFixed(2) });
                 return res.json({ id, status: 'refunded', refundId: refund.id, amountPaise: amount });
             } catch (err) {
                 // Release the claim; the status never moved, so there is
@@ -1022,17 +1031,13 @@ router.post('/returns/:id', async (req, res) => {
                       WHERE id = $3`,
                     [newNumber, typeof note === 'string' ? note.slice(0, 1000) : null, id]
                 );
-                sendReturnUpdate('exchanged', {
-                    to: row.email,
-                    name: row.full_name,
-                    orderNumber: row.shopify_order_number,
-                    product: row.product_title,
+                notifyReturn('exchanged', row, {
                     size: row.exchange_size,
                     // The size they already have, read off the returned line,
                     // so the email can state the swap rather than half of it.
                     orderedSize: orderedSizeFor(order?.items, row.variant_id),
                     replacementOrderNumber: newNumber,
-                }).catch((err) => console.error('exchange email failed:', err.message));
+                });
                 return res.json({ id, status: 'exchanged', replacementOrderNumber: newNumber, sent: label });
             } catch (err) {
                 await run(`UPDATE returns SET exchange_claimed_at = NULL, updated_at = now() WHERE id = $1`, [id]);

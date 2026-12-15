@@ -373,6 +373,8 @@ router.post('/', optionalAuthenticate, async (req, res) => {
             name: str(b.fullName, 120) || '',
             orderNumber: order.shopify_order_number,
             product: item.title,
+            // The order's own line, for the garment row the email leads with.
+            line: item,
         }).catch((err) => console.error('return received email failed:', err.message));
 
         notifySlackReturn({

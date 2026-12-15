@@ -175,7 +175,7 @@ function itemRowsHtml(cartLines, { showPrice = false } = {}) {
             <td valign="top" style="padding:0 0 36px 0;font-family:${FONT_SANS};">
                 <div class="c-w" style="font-weight:800;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;text-transform:uppercase;">${esc(l.title)}</div>
                 ${options ? `<div class="c-w" style="font-weight:300;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;text-transform:uppercase;">${esc(options)}</div>` : ''}
-                <div class="c-w" style="font-weight:300;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;">QTY ${Number(l.quantity)}</div>
+                ${Number(l.quantity) > 0 ? `<div class="c-w" style="font-weight:300;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;">QTY ${Number(l.quantity)}</div>` : ''}
             </td>
             ${showPrice ? `<td valign="top" align="right" class="c-w" style="padding:0 0 36px 0;font-family:${FONT_SANS};font-weight:800;font-size:8px;letter-spacing:0.96px;color:#ffffff;white-space:nowrap;">
                 ${rupees(l.price * l.quantity)}
@@ -199,7 +199,7 @@ function itemRowsHtml(cartLines, { showPrice = false } = {}) {
  * reads as MORBEI rather than a broken-image icon.
  */
 function shell({ title, eyebrow, heading, intro = '', body = '', cta, media = '',
-    footerNote = '', isTest = false }) {
+    footerNote = '', isTest = false, footerTop = 44 }) {
     // Fixed at the design's 16px / 1.92px rather than sized by string
     // length. The old rule gave "THANK YOU" 34px — more than twice the
     // design — and a longer heading 24px, so no two emails agreed.
@@ -310,7 +310,7 @@ ${media ? `
         ${media}
       </td></tr>` : ''}
 
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:44px 24px 10px 24px;font-family:${FONT_SANS};font-weight:300;font-style:italic;font-size:7px;line-height:15px;letter-spacing:0.7px;color:#ffffff;">
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:${Number(footerTop)}px 24px 10px 24px;font-family:${FONT_SANS};font-weight:300;font-style:italic;font-size:7px;line-height:15px;letter-spacing:0.7px;color:#ffffff;">
         FOR QUERIES OR CUSTOMER SUPPORT CONTACT:<br>
         <a href="mailto:${esc(STORE_EMAIL)}" class="c-w" style="color:#ffffff;text-decoration:none;">${esc(STORE_EMAIL.toUpperCase())}</a><br>
         ${esc(STORE_PHONE)}
@@ -1080,98 +1080,196 @@ export async function sendFulfillmentFailureAlert({ orderId, razorpayPaymentId, 
 }
 
 /**
- * Return and exchange updates.
+ * Return and exchange updates, laid out on the shipped email's design.
  *
- * One shell, five states, because a customer who has sent a garment back
- * wants the same three things at every step: what we know, what happens
- * next, and when. Sending silence at any of them is how a return becomes a
- * complaint.
+ * There is no Figma for these; the client asked for them to follow the
+ * shipped email, so they take its structure block for block. Heading. One
+ * line under it with the fact the customer is waiting for, where the shipped
+ * design puts the delivery date. The status link. A summary with the
+ * garment's row, labelled above its hairline as the design draws ORDER
+ * SUMMARY. Then a bold-labelled block in the SHIPPING TO position carrying
+ * what happens next, and the hairline the design closes on above the footer.
+ *
+ * What they do not carry, deliberately: prices and totals. A return is not a
+ * receipt, and the line's price is not always what comes back — a refund is
+ * capped at what is left on the payment — so printing it invites the
+ * question "why did I get less?". The refund email shows the one figure that
+ * matters, in the design's TOTAL style.
  *
  * Fire-and-forget at every call site, like the rest of this file. An email
  * that fails must never roll back a refund that succeeded.
  */
+
+/** The design's hairline, with the gap above it the caller needs. */
+const hairline = (top) => `      <tr><td style="padding:${top}px 24px 0 24px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+          <tr><td class="br" style="border-top:1px solid #2a2a2a;font-size:0;line-height:0;">&nbsp;</td></tr>
+        </table>
+      </td></tr>`;
+
+/** The line under the heading: the shipped design's delivery-date slot. */
+const statusRow = (text) => `
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:24px 24px 0 24px;font-family:${FONT_SANS};font-weight:300;font-size:15px;letter-spacing:1.5px;color:#ffffff;">
+        ${text}
+      </td></tr>`;
+
+/** CHECK ORDER STATUS, 34px under the status line as the design sets it. */
+const returnStatusLink = () => `
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:12px 24px 0 24px;">
+        <a href="${SITE_URL}/order-details" class="c-w" style="font-family:${FONT_SANS};font-weight:300;font-size:10px;letter-spacing:1px;color:#ffffff;text-decoration:underline;">CHECK ORDER STATUS</a>
+      </td></tr>`;
+
+/** A bold-labelled block in the position and type of the design's SHIPPING TO. */
+const labelledBlock = (label, html) => `
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:32px 24px 0 24px;font-family:${FONT_SANS};font-weight:800;font-size:12px;letter-spacing:0.7px;color:#ffffff;">
+        ${esc(label)}
+      </td></tr>
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:18px 24px 0 24px;font-family:${FONT_SANS};font-weight:400;font-size:10px;line-height:20px;letter-spacing:0.7px;color:#ffffff;text-transform:uppercase;">
+        ${html}
+      </td></tr>`;
+
+/** A refund amount, or null — never a plausible-looking RS. 0. */
+function refundRupees(d) {
+    const n = Number(d.amount);
+    if (Number.isFinite(n) && n > 0) return rupees(n);
+    const message = `A refund email for order ${d.orderNumber ?? '?'} was built without a usable `
+        + `amount (got ${JSON.stringify(d.amount)}); the figure was left out rather than shown as RS. 0.`;
+    console.error(message);
+    notifySlackError('Refund email built without an amount', new Error(message)).catch(() => {});
+    return null;
+}
+
 const RETURN_COPY = {
     received: {
         subject: (n) => `We have your return request — order #${n}`,
-        heading: 'RETURN REQUEST RECEIVED',
-        body: () => 'Our team will review it and be in touch within 24 hours. There is nothing for you to do until then — please hold on to the item and its packaging.',
+        heading: 'WE HAVE YOUR RETURN REQUEST',
+        status: () => 'WE WILL REPLY WITHIN 24 HOURS',
+        next: () => 'Our team will review it and be in touch. There is nothing for you to do until then — please hold on to the item and its packaging.',
     },
     approved: {
         subject: (n) => `Your return has been approved — order #${n}`,
-        heading: 'RETURN APPROVED',
-        // Which half of this a customer gets depends on whether their pincode
-        // is reverse-serviceable. Saying "we will be in touch with pickup
-        // details" to everyone was a promise nothing in the system kept.
-        body: (d) => d.selfShip
-            ? `Please post the item to us, keeping it unused and unworn with its tags and
-               original packaging intact:<br><br>
-               <span class="c-w" style="color:#ffffff;">${RETURN_ADDRESS.map(esc).join('<br>')}</span><br><br>
-               Reply to this email with the courier and tracking number once it is on its
-               way, and we will take it from there.`
-            : `We are booking a pickup from your address and will send the tracking
-               details shortly. Please keep the item unused and unworn, with its tags and
-               original packaging intact, and ready to hand over.`,
+        heading: 'YOUR RETURN HAS BEEN APPROVED',
+        // Which half a customer gets is the APPROVE — WE COLLECT / THEY POST
+        // choice on the returns card. Pickups are booked by hand, so the
+        // collect half is a promise someone has to keep from the dashboard.
+        status: (d) => (d.selfShip ? 'PLEASE POST IT TO US' : 'WE ARE BOOKING A PICKUP'),
+        next: (d) => (d.selfShip
+            ? 'Keep the item unused and unworn, with its tags and original packaging intact, and post it to the address below. Reply to this email with the courier and tracking number once it is on its way, and we will take it from there.'
+            : 'We will send the pickup tracking details shortly. Please keep the item unused and unworn, with its tags and original packaging intact, and ready to hand over.'),
+        extra: (d) => (d.selfShip
+            ? hairline(40) + labelledBlock('SEND IT TO', RETURN_ADDRESS.map(esc).join('<br>'))
+            : ''),
     },
     in_transit: {
         subject: (n) => `Your return is on its way back — order #${n}`,
-        heading: 'ON ITS WAY BACK',
-        body: (d) => `We have it tracked${d.returnCarrier ? ` with <span class="c-w" style="color:#ffffff;">${esc(d.returnCarrier)}</span>` : ''}${d.returnAwb ? `, reference <span class="c-w" style="color:#ffffff;">${esc(d.returnAwb)}</span>` : ''}.
-             We will check the piece over as soon as it reaches us and write again — a refund
-             or a replacement usually follows within two working days of it arriving.`,
+        heading: 'YOUR RETURN IS ON ITS WAY BACK',
+        status: (d) => ([d.returnCarrier, d.returnAwb].filter(Boolean).map((v) => esc(v)).join(' · ')
+            || 'ON ITS WAY BACK TO US'),
+        next: () => 'We will check the piece over as soon as it reaches us and write again. A refund or a replacement usually follows within two working days of it arriving.',
     },
     arrived: {
         subject: (n) => `We have your return — order #${n}`,
-        heading: 'RETURN RECEIVED',
-        body: () => `It has arrived and we are checking it over. You will hear from us within
-             two working days with your refund or replacement.`,
+        heading: 'WE HAVE RECEIVED YOUR RETURN',
+        status: () => 'WE WILL REPLY WITHIN TWO WORKING DAYS',
+        next: () => 'It has arrived and we are checking it over. You will hear from us with your refund or replacement.',
     },
     inspection_failed: {
         subject: (n) => `About the item you returned — order #${n}`,
-        heading: 'RETURN NOT ACCEPTED',
-        body: (d) => `${d.note ? `${esc(d.note)} ` : 'The piece did not meet our returns condition when we checked it over. '}`
-            + `We are sending it back to you at no charge${d.returnAwb ? ` — tracking <span class="c-w" style="color:#ffffff;">${esc(d.returnAwb)}</span>` : ''}. `
+        heading: 'YOUR RETURN WAS NOT ACCEPTED',
+        status: () => 'WE ARE SENDING IT BACK TO YOU',
+        next: (d) => `${d.note ? `${esc(d.note)} ` : 'The piece did not meet our returns condition when we checked it over. '}`
+            + `We are sending it back to you at no charge${d.returnAwb ? ` — tracking ${esc(d.returnAwb)}` : ''}. `
             + 'Reply to this email if you would like to talk it through.',
     },
     rejected: {
         subject: (n) => `About your return request — order #${n}`,
-        heading: 'RETURN NOT APPROVED',
-        body: (d) => d.note
-            ? `We are not able to approve this one. ${esc(d.note)}`
-            : 'We are not able to approve this one. Reply to this email and we will explain, or look at anything you would like us to reconsider.',
+        heading: 'YOUR RETURN WAS NOT APPROVED',
+        status: () => 'WE ARE NOT ABLE TO APPROVE THIS ONE',
+        next: (d) => (d.note
+            ? esc(d.note)
+            : 'Reply to this email and we will explain, or look at anything you would like us to reconsider.'),
     },
     refunded: {
         subject: (n) => `Your refund is on its way — order #${n}`,
-        heading: 'REFUND ISSUED',
-        body: (d) => `A refund of <strong>₹${d.amount}</strong> has been sent to your original payment method. It typically appears within 5–7 business days, depending on your bank.`,
+        heading: 'YOUR REFUND HAS BEEN ISSUED',
+        status: (d) => (d.refundText ? `REFUND OF ${d.refundText}` : 'TO YOUR ORIGINAL PAYMENT METHOD'),
+        next: () => 'It has gone back to your original payment method and typically appears within 5–7 business days, depending on your bank.',
+        // The design's TOTAL row, under the garment, holding the one figure a
+        // refund email exists to give.
+        summaryTail: (d) => {
+            const amount = d.refundText;
+            if (!amount) return '';
+            return `${hairline(0)}
+      <tr><td bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:28px 24px 0 24px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-family:${FONT_SANS};">
+          <tr>
+            <td class="c-w" style="font-weight:800;font-size:12px;letter-spacing:1.44px;color:#ffffff;">REFUNDED</td>
+            <td align="right" class="c-w" style="font-weight:800;font-size:12px;letter-spacing:1.44px;color:#ffffff;">${amount}</td>
+          </tr>
+        </table>
+      </td></tr>`;
+        },
     },
     exchanged: {
         subject: (n) => `Your replacement is on its way — order #${n}`,
-        heading: 'REPLACEMENT ON ITS WAY',
+        heading: 'YOUR REPLACEMENT IS ON ITS WAY',
+        status: (d) => (d.replacementOrderNumber
+            ? `REPLACEMENT ORDER NO. ${esc(String(d.replacementOrderNumber))}`
+            : 'THERE IS NOTHING MORE TO PAY'),
         // Both sizes when we know both, so the customer can check we
         // understood the swap before the parcel arrives. "in size L" alone
         // reads the same whether they asked to go up, down, or nowhere.
-        body: (d) => {
+        next: (d) => {
             const swap = d.orderedSize && d.size && d.orderedSize !== d.size
                 ? ` in size <strong>${esc(d.size)}</strong> to replace the <strong>${esc(d.orderedSize)}</strong> you ordered`
                 : d.size ? ` in size <strong>${esc(d.size)}</strong>` : '';
-            return `We have raised a replacement${d.replacementOrderNumber ? ` as order <strong>#${esc(d.replacementOrderNumber)}</strong>` : ''}${swap}. There is nothing more to pay. We will send tracking as soon as it ships.`;
+            return `We have raised a replacement${swap}. There is nothing more to pay, and we will send tracking as soon as it ships.`;
         },
     },
 };
 
+/**
+ * @param {string} kind  one of RETURN_COPY's keys
+ * @param {object} data  to, orderNumber, product, and `line` — the order's own
+ *        line for the returned item ({title, image, selectedOptions,
+ *        quantity}). Without a line the row falls back to the product title.
+ */
 export async function sendReturnUpdate(kind, data) {
     const copy = RETURN_COPY[kind];
     if (!copy || !data?.to) return;
 
     const orderNo = data.orderNumber;
+    const line = data.line?.title ? data.line : { title: data.product || 'YOUR ITEM' };
+
+    // Worked out once: the status line and the TOTAL-style row both show the
+    // refund, and checking it twice raised the missing-amount alert twice.
+    const d = kind === 'refunded' ? { ...data, refundText: refundRupees(data) } : data;
+
+    const body = `${statusRow(copy.status(d))}
+${returnStatusLink()}
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:60px 24px 0 24px;font-family:${FONT_SERIF};font-size:12px;letter-spacing:1.44px;color:#ffffff;">
+        RETURN SUMMARY
+      </td></tr>
+${hairline(18)}
+      <tr><td bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:22px 24px 0 24px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+          ${itemRowsHtml([line])}
+        </table>
+      </td></tr>
+${copy.summaryTail ? copy.summaryTail(d) : ''}
+${hairline(copy.summaryTail ? 40 : 0)}
+${labelledBlock('WHAT HAPPENS NEXT', copy.next(d))}
+${copy.extra ? copy.extra(d) : ''}
+${hairline(58)}`;
+
     const html = shell({
         title: copy.heading,
-        eyebrow: 'RETURN UPDATE',
         heading: copy.heading,
-        intro: `HI ${esc(String(data.name || 'THERE').toUpperCase())}<br>
-                <span class="c-w" style="color:#ffffff;">${esc(data.product)}</span><br>
-                <span style="letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
-        body: section('WHAT HAPPENS NEXT', copy.body(data)),
+        intro: `<span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
+        body,
+        // The design closes on a hairline and sets the contact block close
+        // under it.
+        footerTop: 18,
     });
 
     await deliver({
