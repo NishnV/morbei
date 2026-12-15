@@ -10,9 +10,14 @@ import './Feedback.css';
  * The email cannot collect anything — no mail client will run a script or
  * post a form — so each face there is a link carrying its rating, and this
  * page receives it. Arriving with ?r=4 means the customer has already
- * answered; the rating is pre-selected and all that is left is the optional
- * comment. Arriving without one (they pressed SUBMIT or "tell us why")
- * means they still have to choose.
+ * answered, so the rating is saved straight away and pre-selected, and all
+ * that is left is the optional comment. Before, nothing was saved until
+ * SUBMIT, and someone who tapped a face and closed the page — the most
+ * common answer there is — was lost. Arriving without one (they pressed
+ * SUBMIT or "tell us why") means they still have to choose.
+ *
+ * The saved tap never replaces an answer the customer submitted earlier;
+ * the server enforces that, and says which rating stands.
  *
  * The same PNGs the email uses, so the faces a customer taps and the faces
  * they then see are the same drawing.
@@ -32,6 +37,8 @@ const Feedback = () => {
     const [comment, setComment] = useState('');
     const [error, setError] = useState('');
     const [saving, setSaving] = useState(false);
+    // The tapped face was saved on arrival.
+    const [tapSaved, setTapSaved] = useState(false);
 
     useEffect(() => {
         let alive = true;
@@ -41,10 +48,20 @@ const Feedback = () => {
                 const data = await feedbackAPI.check(token);
                 if (!alive) return;
                 setOrderNumber(data.orderNumber);
-                // An answer already on record wins over the link, so someone
-                // returning to the page sees what they actually said rather
-                // than whatever face they first tapped.
-                if (data.rating) setRating(data.rating);
+                const tapped = Number.isInteger(fromEmail) && fromEmail >= 1 && fromEmail <= 5;
+                if (tapped && data.source !== 'page') {
+                    // Save the face they tapped now. If saving fails the page
+                    // still works: they can press SUBMIT as before.
+                    try {
+                        const out = await feedbackAPI.tap(token, fromEmail);
+                        if (!alive) return;
+                        if (out.rating) setRating(out.rating);
+                        setTapSaved(Boolean(out.saved));
+                    } catch { /* SUBMIT still saves it */ }
+                } else if (data.rating) {
+                    // A submitted answer is on record; show what they said.
+                    setRating(data.rating);
+                }
                 if (data.comment) setComment(data.comment);
                 setState('ready');
             } catch {
@@ -52,7 +69,7 @@ const Feedback = () => {
             }
         })();
         return () => { alive = false; };
-    }, [token]);
+    }, [token, fromEmail]);
 
     const submit = async (e) => {
         e.preventDefault();
@@ -102,6 +119,11 @@ const Feedback = () => {
                     <form onSubmit={submit}>
                         {orderNumber && (
                             <p className="fb-body">ORDER NO. {orderNumber}</p>
+                        )}
+                        {tapSaved && (
+                            <p className="fb-body">
+                                THANK YOU — YOUR RATING IS SAVED. TELL US MORE BELOW IF YOU LIKE.
+                            </p>
                         )}
 
                         <div className="fb-faces">

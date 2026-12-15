@@ -57,14 +57,15 @@ router.post('/check', async (req, res) => {
         );
         if (!order) return res.status(410).json({ valid: false });
 
-        const existing = await get(
-            'SELECT rating, comment FROM order_feedback WHERE order_id = $1', [orderId]
-        );
+        const found = await get('SELECT * FROM order_feedback WHERE order_id = $1', [orderId]);
+        // A scanner's taps are not an answer.
+        const existing = found?.source === 'scan' ? null : found;
         return res.json({
             valid: true,
             orderNumber: order.shopify_order_number,
             rating: existing?.rating ?? null,
             comment: existing?.comment ?? null,
+            source: existing?.source ?? null,
         });
     } catch (err) {
         console.error('feedback check failed:', err.message);
@@ -81,6 +82,47 @@ router.post('/', async (req, res) => {
         if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
             return res.status(400).json({ error: 'Please choose a rating.' });
         }
+
+        // A face tapped in the email, saved as the page opens. Tapping and
+        // closing the page is the most common answer there is, and it used to
+        // record nothing until SUBMIT.
+        //
+        // It may replace an earlier tap but never a submitted answer, which
+        // was deliberate.
+        //
+        // Some mail scanners open every link in a message to vet it, which
+        // taps all five faces within a second or two. A person taps one; to
+        // tap a different face they have to go back to the email, which
+        // nobody does inside ten seconds. So a different rating arriving
+        // within ten seconds of a tap marks the answer 'scan': hidden from
+        // the dashboard, treated as no answer by the page, and replaced by
+        // the next tap that comes after a pause. One statement, so a scanner
+        // opening all five links at once cannot race it.
+        //
+        // A tap never reaches Slack either way: a scanner must not be able to
+        // post a run of one-star alerts.
+        if (req.body?.source === 'tap') {
+            const saved = await get(
+                `INSERT INTO order_feedback (order_id, rating, source)
+                 VALUES ($1, $2, 'tap')
+                 ON CONFLICT (order_id) DO UPDATE SET
+                    rating = EXCLUDED.rating,
+                    source = CASE
+                        WHEN order_feedback.updated_at > now() - interval '10 seconds'
+                         AND (order_feedback.source = 'scan' OR order_feedback.rating <> EXCLUDED.rating)
+                        THEN 'scan' ELSE 'tap' END,
+                    updated_at = now()
+                  WHERE order_feedback.source IN ('tap', 'scan')
+                 RETURNING *`,
+                [orderId, rating]
+            );
+            if (saved) {
+                return res.json({ ok: true, saved: saved.source === 'tap', rating: saved.source === 'tap' ? saved.rating : null });
+            }
+            // A submitted answer is already on record; it stands.
+            const kept = await get('SELECT * FROM order_feedback WHERE order_id = $1', [orderId]);
+            return res.json({ ok: true, saved: false, rating: kept?.rating ?? null });
+        }
         // Trimmed and capped rather than refused: a customer who writes an
         // essay has said something worth keeping, and bouncing them for
         // length after they have typed it is a poor way to collect feedback.
@@ -89,11 +131,12 @@ router.post('/', async (req, res) => {
         // Upsert on the order: tapping a face in the email and then changing
         // the answer on the page is one opinion, not two.
         await run(
-            `INSERT INTO order_feedback (order_id, rating, comment)
-             VALUES ($1, $2, $3)
+            `INSERT INTO order_feedback (order_id, rating, comment, source)
+             VALUES ($1, $2, $3, 'page')
              ON CONFLICT (order_id) DO UPDATE SET
                 rating = EXCLUDED.rating,
                 comment = COALESCE(EXCLUDED.comment, order_feedback.comment),
+                source = 'page',
                 updated_at = now()`,
             [orderId, rating, comment]
         );

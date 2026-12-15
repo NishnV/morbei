@@ -156,6 +156,13 @@ export async function initDB() {
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
+        -- 'tap': saved the moment a face in the email was opened. 'page': the
+        -- customer pressed SUBMIT. 'scan': different faces opened within ten
+        -- seconds, which is a mail scanner vetting every link, not a person —
+        -- hidden, and replaced by the next real tap. A tap never overwrites a
+        -- submitted answer, and only a submitted one reaches Slack. Rows from
+        -- before this column were all submitted, hence the default.
+        ALTER TABLE order_feedback ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'page';
 
         CREATE TABLE IF NOT EXISTS contact_submissions (
             id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

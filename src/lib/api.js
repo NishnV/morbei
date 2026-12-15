@@ -199,6 +199,10 @@ export const feedbackAPI = {
     check: (token) => apiFetch('/feedback/check', { method: 'POST', body: JSON.stringify({ token }) }),
     submit: (token, rating, comment) =>
         apiFetch('/feedback', { method: 'POST', body: JSON.stringify({ token, rating, comment }) }),
+    // The face tapped in the email, saved as the page opens. Never replaces
+    // an answer the customer submitted, and never posts to Slack.
+    tap: (token, rating) =>
+        apiFetch('/feedback', { method: 'POST', body: JSON.stringify({ token, rating, source: 'tap' }) }),
 };
 
 export const authAPI = {
@@ -308,6 +312,8 @@ export const adminAPI = {
             body: JSON.stringify({ action, note, variantId, ...extras }),
         }),
     orders: (token) => adminFetch('/orders', token),
+    // filter: 'all' | 'low' (3 and under) | 'comments'
+    feedback: (token, filter) => adminFetch(`/feedback?filter=${encodeURIComponent(filter || 'all')}`, token),
     markDelivered: (token, id) => adminFetch(`/orders/${id}/delivered`, token, { method: 'POST' }),
     fulfil: (token, id, carrier, trackingNumber) =>
         adminFetch(`/orders/${id}/fulfil`, token, {

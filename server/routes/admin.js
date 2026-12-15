@@ -571,6 +571,73 @@ function itemAmountPaise(order, variantId, alreadyRefundedPaise = 0) {
 }
 
 // GET /api/dashboard/returns?status=requested
+/**
+ * Customer feedback from the delivery email.
+ *
+ * Every answer, newest first — including the fours and fives with no
+ * comment, which never reach Slack and had nowhere else to be seen.
+ * `filter` narrows to low ratings (3 and under) or to those with a
+ * comment. The summary covers everything, whatever the filter.
+ *
+ * SELECT f.* and the order's columns under their own names, not a hand
+ * list of fields: a narrow select is how an order email once showed RS. 0.
+ */
+router.get('/feedback', async (req, res) => {
+    try {
+        const filter = ['low', 'comments'].includes(req.query.filter) ? req.query.filter : 'all';
+        // 'scan' rows are a mail scanner opening every face, not a customer.
+        const where = `WHERE f.source <> 'scan'${filter === 'low' ? ' AND f.rating <= 3'
+            : filter === 'comments' ? " AND f.comment IS NOT NULL AND f.comment <> ''" : ''}`;
+        const rows = await all(
+            `SELECT f.*, o.shopify_order_number, o.shipping_address, o.email AS order_email,
+                    o.delivered_at, u.email AS user_email, u.first_name, u.last_name
+               FROM order_feedback f
+               JOIN orders o ON o.id = f.order_id
+               LEFT JOIN users u ON u.id = o.user_id
+              ${where}
+              ORDER BY f.updated_at DESC
+              LIMIT 200`
+        );
+        const summary = await get(
+            `SELECT count(*)::int AS total,
+                    round(avg(rating)::numeric, 1)::float AS average,
+                    count(*) FILTER (WHERE rating <= 3)::int AS low,
+                    count(*) FILTER (WHERE comment IS NOT NULL AND comment <> '')::int AS comments,
+                    count(*) FILTER (WHERE rating = 5)::int AS r5,
+                    count(*) FILTER (WHERE rating = 4)::int AS r4,
+                    count(*) FILTER (WHERE rating = 3)::int AS r3,
+                    count(*) FILTER (WHERE rating = 2)::int AS r2,
+                    count(*) FILTER (WHERE rating = 1)::int AS r1
+               FROM order_feedback
+              WHERE source <> 'scan'`
+        );
+        const scans = await get(`SELECT count(*)::int AS n FROM order_feedback WHERE source = 'scan'`);
+        res.json({
+            summary: { ...summary, scans: scans?.n || 0 },
+            feedback: rows.map((r) => {
+                let addr = {};
+                try { addr = JSON.parse(r.shipping_address || '{}'); } catch { /* name falls back */ }
+                const name = [addr.firstName || r.first_name, addr.lastName || r.last_name].filter(Boolean).join(' ');
+                return {
+                    orderId: r.order_id,
+                    orderNumber: r.shopify_order_number,
+                    rating: r.rating,
+                    comment: r.comment,
+                    source: r.source,
+                    name: name || null,
+                    email: r.order_email || r.user_email || null,
+                    deliveredAt: r.delivered_at,
+                    createdAt: r.created_at,
+                    updatedAt: r.updated_at,
+                };
+            }),
+        });
+    } catch (err) {
+        console.error('dashboard feedback failed:', err);
+        res.status(500).json({ error: 'Could not load feedback.' });
+    }
+});
+
 router.get('/returns', async (req, res) => {
     try {
         const status = STATUSES.includes(req.query.status) ? req.query.status : null;
