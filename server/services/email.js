@@ -132,13 +132,13 @@ function deliveryByDate(order) {
 
 /** The dated line, at the size the designs give it. */
 const deliveryRow = (order, top = 24) => `
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w m-dl" style="background-color:#0a0a0a;padding:${top}px 24px 0 24px;font-family:${FONT_SANS};font-weight:300;font-size:15px;letter-spacing:1.5px;color:#ffffff;">
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w m-dl" style="background-color:#0a0a0a;padding:${top}px 24px 0 24px;font-family:${FONT_SANS};font-weight:300;font-size:15px;line-height:21px;letter-spacing:1.5px;color:#ffffff;">
         ESTIMATED DELIVERY BY ${deliveryByDate(order)}
       </td></tr>`;
 
 /** The underlined link the order designs use in place of a filled button. */
 const statusLinkRow = (top = 13) => `
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d m-link" style="background-color:#0a0a0a;padding:${top}px 24px 0 24px;">
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d m-link" style="background-color:#0a0a0a;padding:${top}px 24px 0 24px;font-size:10px;line-height:18px;">
         <a href="${SITE_URL}/order-details" class="c-w m-link-a" style="font-family:${FONT_SANS};font-weight:300;font-size:10px;letter-spacing:1px;color:#ffffff;text-decoration:underline;">CHECK ORDER STATUS</a>
       </td></tr>`;
 
@@ -180,14 +180,14 @@ function itemRowsHtml(cartLines, { showPrice = false } = {}) {
         // difference instead, which is how the design draws it.
         return `<tr>
             <td width="78" valign="top" class="${row}" style="padding:0 16px ${below}px 0;">
-                ${img ? `<img src="${esc(img)}" width="78" alt="" style="display:block;width:78px;height:auto;border:0;">` : ''}
+                ${img ? `<img src="${esc(img)}" width="78" height="98" alt="" style="display:block;width:78px;height:98px;border:0;">` : ''}
             </td>
             <td valign="top" class="${row}" style="padding:17px 0 ${below}px 0;font-family:${FONT_SANS};">
                 <div class="c-w m-it" style="font-weight:800;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;text-transform:uppercase;">${esc(l.title)}</div>
                 ${options ? `<div class="c-w m-it" style="font-weight:300;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;text-transform:uppercase;">${esc(options)}</div>` : ''}
                 ${Number(l.quantity) > 0 ? `<div class="c-w m-it" style="font-weight:300;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;">QTY ${Number(l.quantity)}</div>` : ''}
             </td>
-            ${showPrice ? `<td valign="top" align="right" class="c-w m-pt ${row}" style="padding:20px 0 ${below}px 0;font-family:${FONT_SANS};font-weight:800;font-size:8px;letter-spacing:0.96px;color:#ffffff;white-space:nowrap;">
+            ${showPrice ? `<td width="80" valign="top" align="right" class="c-w m-pt ${row}" style="padding:20px 0 ${below}px 0;font-family:${FONT_SANS};font-weight:800;font-size:8px;letter-spacing:0.96px;color:#ffffff;white-space:nowrap;">
                 ${rupees(l.price * l.quantity)}
             </td>` : ''}
         </tr>`;
@@ -210,7 +210,7 @@ function itemRowsHtml(cartLines, { showPrice = false } = {}) {
 const PHONE_CSS = `
   .m-col { padding-left:36px !important; padding-right:36px !important; }
   .m-logo { padding-top:16px !important; padding-bottom:16px !important; }
-  .m-logo-img { width:109px !important; }
+  .m-logo-img { width:109px !important; height:31px !important; }
   .m-h { font-size:14px !important; line-height:24px !important; letter-spacing:1.4px !important; padding-left:34px !important; padding-right:34px !important; }
   .m-intro { font-size:8px !important; line-height:15px !important; letter-spacing:0.8px !important; }
   .m-dl { font-size:10px !important; line-height:15px !important; letter-spacing:1px !important; }
@@ -237,12 +237,14 @@ const PHONE_CSS = `
   .m-fb-box { padding-top:1px !important; }
   .m-fb-faces { padding:16px 4px 11px 4px !important; }
   .m-face { width:39px !important; height:39px !important; }
+  .m-face-td { padding-left:2px !important; padding-right:2px !important; }
   .m-fb-note { padding-top:7px !important; height:59px !important; font-size:7px !important; line-height:15px !important; }
   .m-fb-submit { padding-top:6px !important; line-height:15px !important; font-size:6px !important; }
   .m-fb-submit-a { font-size:6px !important; }
   .m-fb-win { padding-top:23px !important; font-size:6px !important; line-height:15px !important; letter-spacing:0.1px !important; padding-left:18px !important; padding-right:18px !important; }
   .m-fb-view { line-height:15px !important; font-size:6px !important; }
   .m-fb-view-a { font-size:6px !important; }
+  .m-code { padding-left:20px !important; padding-right:20px !important; }
 `;
 
 /** One email's own phone header spacing, from its phone frame. */
@@ -257,6 +259,64 @@ function phoneHeaderCss({ logoGap = 25, introTop, deliveryTop, labelTop } = {}) 
 
 /** The shipped phone frame's header, which the return emails follow too. */
 const PHONE_SHIPPED = { logoGap: 21, introTop: 6, deliveryTop: 9, labelTop: 47 };
+
+/**
+ * Gmail on iPhone, in dark mode, inverts every colour in an email: these
+ * dark emails come out light grey with black text, and the white wordmark,
+ * an image it does not invert, all but disappears. Two things undo it.
+ *
+ * Backgrounds: Gmail leaves background images alone, and a one-colour
+ * gradient is an image. Every dark ground carries its colour as a gradient
+ * too, so it stays dark.
+ *
+ * Text: inverted text on a ground that stayed dark would be black on black,
+ * so text is wrapped in two layers that undo the inversion. Both have a
+ * black background, one blends with `difference` and the other with
+ * `screen`; with black, both blends change nothing. When Gmail inverts,
+ * their black becomes white, difference with white inverts everything
+ * inside back to its own colours, and screen lays that result on the dark
+ * ground without the white. The rules only match inside Gmail (`u + .body`
+ * is how Gmail wraps a message), so no other client sees them at all.
+ *
+ * Images are never wrapped: Gmail does not invert them, so wrapping one
+ * would turn it into a negative. A cell whose look depends on its own
+ * border or fill — an outlined button, the verification code's white box —
+ * is wrapped from outside with gmailKeep() and marked gm-skip, so its
+ * border or fill is restored along with its text.
+ *
+ * Everything above a wrapped block must be a whole number of pixels tall.
+ * The two layers share their bounds exactly, but at a fractional position
+ * each is anti-aliased on its own, and the white the inverted layer leaves
+ * shows through as a hairline box round the text. That is why the logo,
+ * the product photos and the outlined buttons have fixed heights.
+ */
+const GMAIL_CSS = `
+  u + .body .gm-s { background:#000; mix-blend-mode:screen; }
+  u + .body .gm-d { background:#000; mix-blend-mode:difference; }
+`;
+
+/** Wrap markup in the two layers that undo Gmail's inversion. */
+const gmailKeep = (html) => `<div class="gm-s"><div class="gm-d">${html}</div></div>`;
+
+/**
+ * Applied to every finished email. Dark grounds get their gradient, and
+ * every innermost cell holding text is wrapped. Cells with an image, cells
+ * that are only spacing, and cells marked gm-skip or bg-w are left as they
+ * are.
+ */
+function protectFromGmailInversion(html) {
+    const grounded = html.replace(/style="([^"]*)"/g, (m, css) => (
+        /background-color:#0a0a0a/i.test(css) && !/background-image/i.test(css)
+            ? `style="${css.replace(/;?\s*$/, '')};background-image:linear-gradient(#0a0a0a,#0a0a0a);"`
+            : m
+    ));
+    return grounded.replace(/<td\b([^>]*)>((?:(?!<\/?td\b)[\s\S])*?)<\/td>/g, (m, attrs, inner) => {
+        if (/<img\b/i.test(inner)) return m;
+        if (/\b(gm-skip|bg-w)\b/.test(attrs)) return m;
+        if (!inner.replace(/&nbsp;|\s|<!--[\s\S]*?-->/g, '')) return m;
+        return `<td${attrs}>${gmailKeep(inner)}</td>`;
+    });
+}
 
 /**
  * The wrapper every customer-facing message shares.
@@ -278,7 +338,7 @@ function shell({ title, eyebrow, heading, intro = '', body = '', cta, media = ''
     // length. The old rule gave "THANK YOU" 34px — more than twice the
     // design — and a longer heading 24px, so no two emails agreed.
     const headingSize = 16;
-    return `<!DOCTYPE html>
+    return protectFromGmailInversion(`<!DOCTYPE html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -314,13 +374,22 @@ function shell({ title, eyebrow, heading, intro = '', body = '', cta, media = ''
   [data-ogsc].br, [data-ogsb].br, [data-ogsc] .br, [data-ogsb] .br { border-color: #6c6c6c !important; }
 </style>
 <style>
+${GMAIL_CSS}
+</style>
+<style>
 @media only screen and (max-width: 480px) {
 ${PHONE_CSS}
   ${phoneHeaderCss(phone)}
 }
+/* The design's 60px margins leave 200px of content on a 320px screen,
+   which the code box and the five faces do not fit. Narrower margins
+   there, rather than an email that scrolls sideways. */
+@media only screen and (max-width: 359px) {
+  .m-col { padding-left:12px !important; padding-right:12px !important; }
+}
 </style>
 </head>
-<body class="bg-d" style="margin:0;padding:0;background:#0a0a0a;">
+<body class="body bg-d" style="margin:0;padding:0;background:#0a0a0a;background-color:#0a0a0a;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#0a0a0a" class="bg-d"
        background="${SITE_URL}/email-bg.png"
        style="background-color:#0a0a0a;background-image:url('${SITE_URL}/email-bg.png');background-repeat:repeat;margin:0;padding:0;">
@@ -369,8 +438,8 @@ ${PHONE_CSS}
            there, and the wordmark on it. Everywhere else the gradient is the
            same #0a0a0a as the colour under it, so nothing changes. -->
       <tr><td align="center" bgcolor="#0a0a0a" class="bg-d m-logo" style="padding:13px 24px 13px 24px;background-color:#0a0a0a;background-image:linear-gradient(#0a0a0a,#0a0a0a);">
-        <img src="${SITE_URL}/email-logo.png" width="143" alt="MORBEI" class="c-w m-logo-img"
-             style="display:block;width:143px;max-width:60%;height:auto;border:0;margin:0 auto;color:#ffffff;font-family:${FONT_SANS};font-size:18px;letter-spacing:0.42em;">
+        <img src="${SITE_URL}/email-logo.png" width="143" height="41" alt="MORBEI" class="c-w m-logo-img"
+             style="display:block;width:143px;max-width:60%;height:41px;border:0;margin:0 auto;color:#ffffff;font-family:${FONT_SANS};font-size:18px;letter-spacing:0.42em;">
       </td></tr>
       <!-- The rest of the gap to the heading, outside the logo's band, so
            where that band shows it sits evenly round the wordmark. -->
@@ -384,7 +453,7 @@ ${eyebrow ? `
         ${esc(eyebrow)}
       </td></tr>` : ''}
 ${heading ? `
-      <tr><td align="center" class="c-w m-h" style="padding:14px 24px 0 24px;font-family:${FONT_SERIF};font-size:${headingSize}px;letter-spacing:1.92px;color:#ffffff;">
+      <tr><td align="center" class="c-w m-h" style="padding:14px 24px 0 24px;font-family:${FONT_SERIF};font-size:${headingSize}px;line-height:22px;letter-spacing:1.92px;color:#ffffff;">
         ${esc(heading)}
       </td></tr>` : ''}
 ${intro ? `
@@ -402,11 +471,15 @@ ${cta ? (cta.style === 'link' ? `
         <a href="${esc(cta.href)}" class="c-w" style="font-family:${FONT_SANS};font-size:10px;letter-spacing:0.18em;color:#ffffff;text-decoration:underline;">${esc(cta.label)}</a>
       </td></tr>` : `
       <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:44px 24px 0 24px;">
-        <table role="presentation" cellpadding="0" cellspacing="0" border="0">
-          <tr><td bgcolor="#ffffff" class="bg-w" style="background-color:#ffffff;padding:16px 44px;">
-            <a href="${esc(cta.href)}" class="c-k" style="font-family:${FONT_SANS};font-size:11px;letter-spacing:0.26em;color:#0a0a0a;text-decoration:none;">${esc(cta.label)}</a>
+        <!-- Outlined, as the welcome design draws SHOP NOW, rather than the
+             filled white button this was: one button style across every
+             email, and a white fill is the thing Gmail's dark mode handles
+             worst. Wrapped from outside so the outline survives it too. -->
+        ${gmailKeep(`<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0">
+          <tr><td align="center" class="br gm-skip" style="border:1px solid #ffffff;padding:13px 38px;line-height:18px;">
+            <a href="${esc(cta.href)}" class="c-w" style="font-family:${FONT_SANS};font-size:10px;line-height:18px;letter-spacing:0.22em;color:#ffffff;text-decoration:none;">${esc(cta.label)}</a>
           </td></tr>
-        </table>
+        </table>`)}
       </td></tr>`) : ''}
 
 ${media ? `
@@ -431,17 +504,23 @@ ${media ? `
     <!--[if mso]></td></tr></table><![endif]-->
   </td></tr>
 </table>
-</body></html>`;
+</body></html>`);
 }
 
 /**
  * The design's hairline, with the gap above it the caller needs. #6c6c6c is
  * the colour sampled off the Figma frames; #2a2a2a, which this was, drew
  * every rule in these emails at about a third of the design's strength.
+ *
+ * A filled 1px cell rather than a border, and filled twice — bgcolor for
+ * Outlook, a one-colour gradient for everyone else — because Gmail on
+ * iPhone inverts border and background colours in dark mode but leaves
+ * background images alone, so this is the form of a line that keeps its
+ * grey there.
  */
 const hairline = (top, phone = '') => `      <tr><td${phone ? ` class="${phone}"` : ''} style="padding:${top}px 24px 0 24px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-          <tr><td class="br" style="border-top:1px solid #6c6c6c;font-size:0;line-height:0;">&nbsp;</td></tr>
+          <tr><td height="1" bgcolor="#6c6c6c" style="height:1px;font-size:1px;line-height:1px;background-color:#6c6c6c;background-image:linear-gradient(#6c6c6c,#6c6c6c);">&nbsp;</td></tr>
         </table>
       </td></tr>`;
 
@@ -454,7 +533,7 @@ const hairline = (top, phone = '') => `      <tr><td${phone ? ` class="${phone}"
  * copies of this markup would drift, and the one that drifted would be the
  * one nobody re-read.
  */
-function orderSummaryBlock({ cartLines, order, addr = {}, user = {}, shippingTo = true, labelTop = 62 }) {
+function orderSummaryBlock({ cartLines, order, addr = {}, user = {}, shippingTo = true, labelTop = 59 }) {
     const itemsTotal = (cartLines || []).reduce((sum, l) => sum + l.price * l.quantity, 0);
 
     // A total that is not a number must never reach rupees(), because
@@ -502,8 +581,8 @@ function orderSummaryBlock({ cartLines, order, addr = {}, user = {}, shippingTo 
     // delivered design drops SHIPPING TO — the parcel is already there.
     const totalsRow = (label, value, { size = 10, spacing = 1.2, bottom = 0, phone = '' } = {}) => `
           <tr>
-            <td class="c-w ${phone}" style="font-weight:800;font-size:${size}px;letter-spacing:${spacing}px;color:#ffffff;padding-bottom:${bottom}px;">${label}</td>
-            <td align="right" class="c-w ${phone}" style="font-weight:800;font-size:${size}px;letter-spacing:${spacing}px;color:#ffffff;padding-bottom:${bottom}px;">${value}</td>
+            <td class="c-w ${phone}" style="font-weight:800;font-size:${size}px;line-height:${size + 4}px;letter-spacing:${spacing}px;color:#ffffff;padding-bottom:${bottom}px;">${label}</td>
+            <td width="120" align="right" class="c-w ${phone}" style="font-weight:800;font-size:${size}px;line-height:${size + 4}px;letter-spacing:${spacing}px;color:#ffffff;padding-bottom:${bottom}px;">${value}</td>
           </tr>`;
 
     return `
@@ -525,7 +604,7 @@ ${hairline(0)}
         </table>
       </td></tr>
 ${shippingTo ? `${hairline(33, 'm-hl-total')}
-      <tr><td bgcolor="#0a0a0a" class="bg-d c-w m-blk" style="background-color:#0a0a0a;padding:36px 24px 0 24px;font-family:${FONT_SANS};font-weight:800;font-size:12px;letter-spacing:0.7px;color:#ffffff;">
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w m-blk" style="background-color:#0a0a0a;padding:36px 24px 0 24px;font-family:${FONT_SANS};font-weight:800;font-size:12px;line-height:16px;letter-spacing:0.7px;color:#ffffff;">
         SHIPPING TO
       </td></tr>
       <tr><td bgcolor="#0a0a0a" class="bg-d c-w m-blk-t" style="background-color:#0a0a0a;padding:18px 24px 0 24px;font-family:${FONT_SANS};font-weight:400;font-size:10px;line-height:20px;letter-spacing:0.7px;color:#ffffff;text-transform:uppercase;">
@@ -581,7 +660,7 @@ export async function sendOrderConfirmation({ order, user, cartLines, shippingAd
         // Everything sits in the body because the design puts the link
         // between the dated line and the summary, where the shell's own cta
         // slot (which renders after the body) cannot reach.
-        body: `${deliveryRow(order, 31)}${statusLinkRow(18)}${orderSummaryBlock({ cartLines, order, addr, user, labelTop: 57 })}`,
+        body: `${deliveryRow(order, 31)}${statusLinkRow(18)}${orderSummaryBlock({ cartLines, order, addr, user, labelTop: 54 })}`,
         footerTop: 18,
         phone: { logoGap: 25, introTop: 2, deliveryTop: 13, labelTop: 52 },
     });
@@ -710,7 +789,7 @@ function feedbackBlock(order) {
     const token = signFeedbackToken(order.id);
     const face = (n) => {
         const href = `${SITE_URL}/feedback?t=${encodeURIComponent(token)}&r=${n}`;
-        return `<td align="center" style="padding:0 6px;">
+        return `<td align="center" class="m-face-td" style="padding:0 6px;">
             <a href="${href}" style="text-decoration:none;display:inline-block;">
               <img src="${SITE_URL}/email-face-${n}.png" width="58" height="58" alt="${n} out of 5" class="m-face"
                    style="display:block;width:58px;height:58px;border:0;">
@@ -719,7 +798,7 @@ function feedbackBlock(order) {
     };
 
     return `
-      <tr><td bgcolor="#0a0a0a" class="bg-d c-w m-fb-label" style="background-color:#0a0a0a;padding:23px 24px 0 24px;font-family:${FONT_SANS};font-size:10px;letter-spacing:0.1em;color:#ffffff;font-style:italic;text-transform:uppercase;">
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w m-fb-label" style="background-color:#0a0a0a;padding:23px 24px 0 24px;font-family:${FONT_SANS};font-size:10px;line-height:14px;letter-spacing:0.1em;color:#ffffff;font-style:italic;text-transform:uppercase;">
         TELL US HOW WE DID
       </td></tr>
       <tr><td bgcolor="#0a0a0a" class="bg-d m-fb-box" style="background-color:#0a0a0a;padding:27px 24px 0 24px;">
@@ -730,18 +809,18 @@ function feedbackBlock(order) {
               <tr>${[5, 4, 3, 2, 1].map(face).join('')}</tr>
             </table>
           </td></tr>
-          <tr><td class="br" style="border-top:1px solid #6c6c6c;font-size:0;line-height:0;">&nbsp;</td></tr>
+          <tr><td height="1" bgcolor="#6c6c6c" style="height:1px;font-size:1px;line-height:1px;background-color:#6c6c6c;background-image:linear-gradient(#6c6c6c,#6c6c6c);">&nbsp;</td></tr>
           <!-- The design gives the comment area the same height as the row
                of faces, two equal halves of the box. An email cannot hold a
                working textarea, so the space is kept and the prompt links
                out to the page that can. -->
-          <tr><td align="center" valign="top" height="95" class="c-w m-fb-note" style="height:95px;padding:15px 16px 0;font-family:${FONT_SANS};font-size:10px;letter-spacing:0.1em;color:#ffffff;text-transform:uppercase;">
+          <tr><td align="center" valign="top" height="95" class="c-w m-fb-note" style="height:95px;padding:15px 16px 0;font-family:${FONT_SANS};font-size:10px;line-height:14px;letter-spacing:0.1em;color:#ffffff;text-transform:uppercase;">
             <a href="${SITE_URL}/feedback?t=${encodeURIComponent(token)}" class="c-w"
                style="color:#ffffff;text-decoration:none;">NOT SATISFIED? TELL US WHY.</a>
           </td></tr>
         </table>
       </td></tr>
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d m-fb-submit" style="background-color:#0a0a0a;padding:16px 24px 0 24px;">
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d m-fb-submit" style="background-color:#0a0a0a;padding:16px 24px 0 24px;font-size:10px;line-height:18px;">
         <a href="${SITE_URL}/feedback?t=${encodeURIComponent(token)}" class="c-w m-fb-submit-a"
            style="font-family:${FONT_SANS};font-size:10px;letter-spacing:0.1em;color:#ffffff;text-decoration:underline;text-transform:uppercase;">SUBMIT</a>
       </td></tr>`;
@@ -775,8 +854,8 @@ export async function sendDeliveryNotice({ order, user, cartLines, returnWindowD
       <tr><td align="center" bgcolor="#0a0a0a" class="bg-d m-fb-win" style="background-color:#0a0a0a;padding:66px 24px 0 24px;font-family:${FONT_SANS};font-size:9px;line-height:16px;letter-spacing:0.1em;color:#b3b3b3;font-style:italic;text-transform:uppercase;">
         The return request window for this order is valid for ${Number(returnWindowDays)} days from delivery.
       </td></tr>
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d m-fb-view" style="background-color:#0a0a0a;padding:0 24px 0 24px;line-height:11px;">
-        <a href="${SITE_URL}/order-details" class="m-fb-view-a" style="font-family:${FONT_SANS};font-size:9px;letter-spacing:0.1em;color:#b3b3b3;text-decoration:underline;text-transform:uppercase;">VIEW ORDER</a>
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d m-fb-view" style="background-color:#0a0a0a;padding:0 24px 0 24px;font-family:${FONT_SANS};font-size:9px;line-height:11px;">
+        <a href="${SITE_URL}/order-details" class="m-fb-view-a" style="font-family:${FONT_SANS};font-size:9px;line-height:11px;letter-spacing:0.1em;color:#b3b3b3;text-decoration:underline;text-transform:uppercase;">VIEW ORDER</a>
       </td></tr>
 ${orderSummaryBlock({ cartLines, order, addr, user, shippingTo: false, labelTop: 64 })}`,
         }),
@@ -792,17 +871,37 @@ export async function sendOrderCancellation({ order, user, refundAmountPaise, re
     const refundAmount = (Number(refundAmountPaise || 0) / 100).toFixed(2);
     const orderNo = order.shopify_order_number || order.id;
 
+    // Laid out as the return emails are, which follow the shipped design:
+    // heading, the one fact being waited for, the status link, what was
+    // cancelled, then what happens next. It used to be the older eyebrow
+    // and grey-paragraph layout no design has.
+    let lines = [];
+    try { lines = JSON.parse(order.items || '[]'); } catch { /* summary is optional */ }
+    const refundText = refunded ? rupees(Number(refundAmountPaise) / 100) : null;
     const customerHtml = shell({
         title: `Order ${orderNo} cancelled`,
-        eyebrow: 'ORDER UPDATE',
-        heading: 'ORDER CANCELLED',
-        intro: `HI ${esc(String(user.first_name || '').toUpperCase())}, YOUR ORDER HAS BEEN CANCELLED.<br>
-                <span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
-        body: refunded
-            ? section('REFUND', `A refund of <span class="c-w" style="color:#ffffff;">${rupees(Number(refundAmountPaise) / 100)}</span> has been
-                 initiated to your original payment method. It typically appears
-                 within 5–7 business days, depending on your bank.`)
-            : section('REFUND', 'No payment had been captured for this order, so there is nothing to refund.'),
+        heading: 'YOUR ORDER HAS BEEN CANCELLED',
+        intro: `<span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
+        body: `${statusRow(refunded ? `REFUND OF ${refundText}` : 'NOTHING WAS CHARGED')}
+${returnStatusLink()}
+${lines.length ? `
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w m-label" style="background-color:#0a0a0a;padding:57px 24px 0 24px;font-family:${FONT_SERIF};font-size:12px;letter-spacing:1.44px;color:#ffffff;">
+        ORDER SUMMARY
+      </td></tr>
+${hairline(18, 'm-hl-label')}
+      <tr><td bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:22px 24px 0 24px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+          ${itemRowsHtml(lines)}
+        </table>
+      </td></tr>
+${hairline(0)}` : hairline(40, 'm-hl-total')}
+${labelledBlock('WHAT HAPPENS NEXT', refunded
+        ? `A refund of ${refundText} has gone back to your original payment method. It typically appears within 5–7 business days, depending on your bank.`
+        : 'No payment had been captured for this order, so there is nothing to refund.')}
+${hairline(58, 'm-hl-close')}`,
+        logoGap: 62,
+        footerTop: 18,
+        phone: PHONE_SHIPPED,
     });
 
     const storeHtml = `
@@ -924,7 +1023,7 @@ export async function sendVerificationCode(email, code, minutes) {
         subject: `${code} is your MORBEI verification code`,
         html: shell({
             title: 'Your verification code',
-            eyebrow: 'VERIFY YOUR EMAIL',
+            heading: 'VERIFY YOUR EMAIL',
             // Deliberately not the heading. A heading is white text on the
             // shell's dark ground, and in Gmail's Android dark mode that
             // ground came out white while the restore rules held the text
@@ -938,19 +1037,20 @@ export async function sendVerificationCode(email, code, minutes) {
             // was declared.
             body: `<tr><td style="padding:0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
     <tr><td align="center" style="padding:30px 24px 0 24px;">
-      <table role="presentation" cellpadding="0" cellspacing="0" border="0">
-        <tr><td bgcolor="#ffffff" class="bg-w" align="center"
+      ${gmailKeep(`<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0">
+        <tr><td bgcolor="#ffffff" class="bg-w m-code" align="center"
                 style="background-color:#ffffff;padding:18px 36px;">
           <span class="c-k" style="color:#0a0a0a;font-family:'Courier New',Courier,monospace;
                        font-size:32px;font-weight:bold;letter-spacing:0.28em;">${esc(code)}</span>
         </td></tr>
-      </table>
+      </table>`)}
     </td></tr>
-  </table></td></tr>`,
-            intro: `Enter this code to confirm this is your email address. It expires in
-                    ${minutes} minutes.`,
-            footerNote: 'If you did not ask for this, ignore it. Nobody from MORBEI '
-                + 'will ever ask you for this code.',
+  </table></td></tr>
+${messageBody([
+    `It expires in ${Number(minutes)} minutes.`,
+    'If you did not ask for this, ignore it. Nobody from MORBEI will ever ask you for this code.',
+])}`,
+            intro: 'ENTER THIS CODE TO CONFIRM YOUR EMAIL ADDRESS',
         }),
     });
 }
@@ -987,12 +1087,31 @@ export async function sendVerificationCode(email, code, minutes) {
  *   - It gives the support address so a doubtful customer has somewhere to
  *     check that is not the link.
  */
+/**
+ * Paragraphs as the welcome design sets them: centred, 10px uppercase
+ * oblique on a 20px line with 1px tracking, in the design's grey, 28px
+ * apart, with a 34px gap above the first. Every message-style email uses
+ * this — welcome, password setup and reset, the verification code, the
+ * newsletter — so they read as one family rather than five.
+ *
+ * The gap above is a spacer row as well as a margin: Outlook's Word engine
+ * ignores margins on a table. Falsy entries are dropped, so a conditional
+ * paragraph can be passed as `cond && text`.
+ */
+function messageBody(paras) {
+    const para = (text) => `<tr><td style="padding:0 8px 28px;">
+        <p class="c-m" style="margin:0;color:#8a8a8a;font-family:${FONT_SANS};
+                  font-size:10px;line-height:20px;letter-spacing:1px;text-align:center;
+                  font-style:italic;text-transform:uppercase;">${text}</p></td></tr>`;
+    return `<tr><td style="padding:0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+                  style="margin-top:34px;">
+    <tr><td style="height:34px;line-height:34px;font-size:0;">&nbsp;</td></tr>
+    ${paras.filter(Boolean).map(para).join('\n    ')}
+</table></td></tr>`;
+}
+
 export async function sendPasswordSetup({ email, firstName, link, expiresInDays }) {
     const name = String(firstName || '').trim();
-
-    const para = (text) => `<tr><td style="padding:0 8px 24px;">
-        <p class="c-m" style="margin:0;color:#8a8a8a;font-family:${FONT_SANS};
-                  font-size:11px;line-height:21px;letter-spacing:0.08em;text-align:center;">${text}</p></td></tr>`;
 
     await deliver({
         from: STORE_FROM,
@@ -1003,20 +1122,18 @@ export async function sendPasswordSetup({ email, firstName, link, expiresInDays 
             title: 'Set a password for your MORBEI account',
             heading: name ? `HELLO ${esc(name.toUpperCase())}` : 'SET YOUR PASSWORD',
             intro: 'WE ARE MOVING OUR ACCOUNTS TO MORBEI.COM',
-            body: `<tr><td style="padding:0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
-                  style="margin-top:30px;">
-    <tr><td style="height:30px;line-height:30px;font-size:0;">&nbsp;</td></tr>
-    ${para('Your MORBEI account is moving onto our own website. So that nothing is '
-        + 'interrupted when it does, please choose a password now using the link below.')}
-    ${para('It takes a moment, and you can carry on using your account exactly as before '
-        + 'afterwards. Your orders, addresses and wishlist are unaffected.')}
-    ${para('<strong class="c-w" style="color:#ffffff;">We will never ask you for your '
+            body: messageBody([
+                'Your MORBEI account is moving onto our own website. So that nothing is '
+        + 'interrupted when it does, please choose a password now using the link below.',
+                'It takes a moment, and you can carry on using your account exactly as before '
+        + 'afterwards. Your orders, addresses and wishlist are unaffected.',
+                '<strong class="c-w" style="color:#ffffff;">We will never ask you for your '
         + 'existing password, a payment detail, or any personal information by email.</strong> '
-        + 'This message only ever asks you to choose a new password on our own site.')}
-    ${para(`If you were not expecting this, you can ignore it — nothing changes until you `
+        + 'This message only ever asks you to choose a new password on our own site.',
+                `If you were not expecting this, you can ignore it — nothing changes until you `
         + `use the link, and it stops working after ${Number(expiresInDays) || 14} days. `
-        + `Any doubt at all, write to us at ${esc(STORE_EMAIL || '')} instead of clicking.`)}
-</table></td></tr>`,
+        + `Any doubt at all, write to us at ${esc(STORE_EMAIL || '')} instead of clicking.`,
+            ]),
             cta: { label: 'SET YOUR PASSWORD', href: link },
             footerNote: 'You are receiving this because you have a MORBEI account.',
         }),
@@ -1041,10 +1158,6 @@ export async function sendPasswordReset({ email, firstName, token, expiresInMinu
     const minutes = Number(expiresInMinutes) || 60;
     const link = `${SITE_URL}/account/new-password?t=${encodeURIComponent(token)}`;
 
-    const para = (text) => `<tr><td style="padding:0 8px 24px;">
-        <p class="c-m" style="margin:0;color:#8a8a8a;font-family:${FONT_SANS};
-                  font-size:11px;line-height:21px;letter-spacing:0.08em;text-align:center;">${text}</p></td></tr>`;
-
     await deliver({
         from: STORE_FROM,
         to: email,
@@ -1054,19 +1167,17 @@ export async function sendPasswordReset({ email, firstName, token, expiresInMinu
             title: 'Reset your MORBEI password',
             heading: name ? `HELLO ${esc(name.toUpperCase())}` : 'RESET YOUR PASSWORD',
             intro: 'A PASSWORD RESET WAS REQUESTED FOR YOUR ACCOUNT',
-            body: `<tr><td style="padding:0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
-                  style="margin-top:30px;">
-    <tr><td style="height:30px;line-height:30px;font-size:0;">&nbsp;</td></tr>
-    ${para('Use the link below to choose a new password. Your current password keeps '
-        + 'working until you do.')}
-    ${para(`The link works once and stops working after ${minutes} minutes, so that an old `
-        + `email left in an inbox does not remain a way into your account.`)}
-    ${para('<strong class="c-w" style="color:#ffffff;">We will never ask you for your '
+            body: messageBody([
+                'Use the link below to choose a new password. Your current password keeps '
+        + 'working until you do.',
+                `The link works once and stops working after ${minutes} minutes, so that an old `
+        + `email left in an inbox does not remain a way into your account.`,
+                '<strong class="c-w" style="color:#ffffff;">We will never ask you for your '
         + 'existing password, a payment detail, or any personal information by email.</strong> '
-        + 'This message only ever asks you to choose a new password on our own site.')}
-    ${para(`If you did not ask for this, you can ignore it — nothing changes unless the link `
-        + `is used. Any doubt at all, write to us at ${esc(STORE_EMAIL || '')} instead of clicking.`)}
-</table></td></tr>`,
+        + 'This message only ever asks you to choose a new password on our own site.',
+                `If you did not ask for this, you can ignore it — nothing changes unless the link `
+        + `is used. Any doubt at all, write to us at ${esc(STORE_EMAIL || '')} instead of clicking.`,
+            ]),
             cta: { label: 'CHOOSE A NEW PASSWORD', href: link },
             footerNote: 'You are receiving this because a password reset was requested for your MORBEI account.',
         }),
@@ -1080,14 +1191,6 @@ export async function sendAccountWelcome({ email, firstName }) {
     const offer = await welcomeOffer();
     const name = String(firstName || '').trim();
 
-    // 28px between paragraphs, and a spacer row above the first — Outlook's
-    // Word engine ignores margins on a table, so the gap has to be a row.
-    // 10px uppercase oblique with 1px tracking, as the designs set it.
-    const para = (text) => `<tr><td style="padding:0 8px 28px;">
-        <p class="c-m" style="margin:0;color:#8a8a8a;font-family:${FONT_SANS};
-                  font-size:10px;line-height:20px;letter-spacing:1px;text-align:center;
-                  font-style:italic;text-transform:uppercase;">${text}</p></td></tr>`;
-
     await deliver({
         from: STORE_FROM,
         to: email,
@@ -1097,21 +1200,19 @@ export async function sendAccountWelcome({ email, firstName }) {
             // The design puts the name in the heading and drops the eyebrow.
             heading: name ? `WELCOME ${esc(name.toUpperCase())}` : 'WELCOME TO MORBEI',
             intro: "WE'RE GLAD YOU'VE FOUND YOUR WAY TO MORBEI!",
-            body: `<tr><td style="padding:0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
-                  style="margin-top:34px;">
-    <tr><td style="height:34px;line-height:34px;font-size:0;">&nbsp;</td></tr>
-    ${para('Some clothes simply complete an outfit. Others change the way you carry '
-        + 'yourself. <strong class="c-w" style="color:#ffffff;">We believe in the latter.</strong>')}
-    ${para("There's something about a great outfit that changes everything. The way you "
+            body: messageBody([
+                'Some clothes simply complete an outfit. Others change the way you carry '
+        + 'yourself. <strong class="c-w" style="color:#ffffff;">We believe in the latter.</strong>',
+                "There's something about a great outfit that changes everything. The way you "
         + 'walk into a room, the way you feel in your own skin, the way you see yourself. '
         + 'At MORBEI, we bring that feeling into everyday dressing with pieces that strike '
         + 'the perfect balance between statement and simplicity, making it easy to look put '
-        + 'together and feel like yourself.')}
-    ${para("Now that you've joined us, you're all set to explore our collections, discover "
-        + 'new arrivals, save your favourite pieces to your wishlist and keep track of your orders.')}
-    ${offer ? para(`<strong class="c-w" style="color:#ffffff;">Use code ${esc(offer.code)} for `
-        + `${esc(offer.label)}.</strong>`) : ''}
-</table></td></tr>`,
+        + 'together and feel like yourself.',
+                "Now that you've joined us, you're all set to explore our collections, discover "
+        + 'new arrivals, save your favourite pieces to your wishlist and keep track of your orders.',
+                offer && (`<strong class="c-w" style="color:#ffffff;">Use code ${esc(offer.code)} for `
+        + `${esc(offer.label)}.</strong>`),
+            ]),
             // No separate button: the design's SHOP NOW is on the photograph below.
             // Below the button on purpose. Gmail clips a long message and
             // hides the rest behind "View entire message", and a photograph
@@ -1138,7 +1239,7 @@ export async function sendAccountWelcome({ email, firstName }) {
             // rather than a broken layout, and almost nobody here reads on
             // Outlook desktop.
             media: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
-                  style="width:100%;max-width:560px;margin:0 auto;">
+                  style="width:100%;max-width:559px;margin:0 auto;">
       <!-- 560x700 is the photograph's own 4:5, so cover crops nothing and
            the whole figure stands as the design intends. The desktop mock
            uses a landscape crop of the same shoot that is not in the file;
@@ -1147,12 +1248,12 @@ export async function sendAccountWelcome({ email, firstName }) {
               background="${SITE_URL}/email-welcome.jpg"
               style="height:700px;background-color:#0a0a0a;background-image:url('${SITE_URL}/email-welcome.jpg');
                      background-size:cover;background-position:center;background-repeat:no-repeat;">
-        <table role="presentation" cellpadding="0" cellspacing="0" border="0">
-          <tr><td align="center" class="br" style="border:1px solid #ffffff;padding:13px 38px;">
+        ${gmailKeep(`<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0">
+          <tr><td align="center" class="br gm-skip" style="border:1px solid #ffffff;padding:13px 38px;line-height:18px;">
             <a href="${SITE_URL}/shop/all" class="c-w" style="font-family:${FONT_SANS};
-               font-size:10px;letter-spacing:0.22em;color:#ffffff;text-decoration:none;">SHOP NOW</a>
+               font-size:10px;line-height:18px;letter-spacing:0.22em;color:#ffffff;text-decoration:none;">SHOP NOW</a>
           </td></tr>
-        </table>
+        </table>`)}
       </td></tr>
     </table>`,
         }),
@@ -1167,10 +1268,11 @@ export async function sendNewsletterWelcome(email, unsubscribeUrl) {
         ...(unsubscribeUrl ? { list: { unsubscribe: { url: unsubscribeUrl } } } : {}),
         html: shell({
             title: 'Welcome to MORBEI',
-            eyebrow: 'WELCOME',
             heading: "YOU'RE ON THE LIST",
-            intro: `Thank you for subscribing. You will be first to hear about new
-                    arrivals, editorials and pre-launch access.`,
+            intro: 'THANK YOU FOR SUBSCRIBING',
+            body: messageBody([
+                'You will be first to hear about new arrivals, editorials and pre-launch access.',
+            ]),
             cta: { label: 'EXPLORE THE COLLECTION', href: `${SITE_URL}/shop/all` },
             footerNote: unsubscribeUrl
                 ? `<a href="${esc(unsubscribeUrl)}" style="color:#4a4a4a;">Unsubscribe</a>`
@@ -1225,19 +1327,19 @@ export async function sendFulfillmentFailureAlert({ orderId, razorpayPaymentId, 
 
 /** The line under the heading: the shipped design's delivery-date slot. */
 const statusRow = (text) => `
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w m-dl" style="background-color:#0a0a0a;padding:24px 24px 0 24px;font-family:${FONT_SANS};font-weight:300;font-size:15px;letter-spacing:1.5px;color:#ffffff;">
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w m-dl" style="background-color:#0a0a0a;padding:24px 24px 0 24px;font-family:${FONT_SANS};font-weight:300;font-size:15px;line-height:21px;letter-spacing:1.5px;color:#ffffff;">
         ${text}
       </td></tr>`;
 
 /** CHECK ORDER STATUS, 34px under the status line as the design sets it. */
 const returnStatusLink = () => `
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d m-link" style="background-color:#0a0a0a;padding:12px 24px 0 24px;">
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d m-link" style="background-color:#0a0a0a;padding:12px 24px 0 24px;font-size:10px;line-height:18px;">
         <a href="${SITE_URL}/order-details" class="c-w m-link-a" style="font-family:${FONT_SANS};font-weight:300;font-size:10px;letter-spacing:1px;color:#ffffff;text-decoration:underline;">CHECK ORDER STATUS</a>
       </td></tr>`;
 
 /** A bold-labelled block in the position and type of the design's SHIPPING TO. */
 const labelledBlock = (label, html) => `
-      <tr><td bgcolor="#0a0a0a" class="bg-d c-w m-blk" style="background-color:#0a0a0a;padding:32px 24px 0 24px;font-family:${FONT_SANS};font-weight:800;font-size:12px;letter-spacing:0.7px;color:#ffffff;">
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w m-blk" style="background-color:#0a0a0a;padding:32px 24px 0 24px;font-family:${FONT_SANS};font-weight:800;font-size:12px;line-height:16px;letter-spacing:0.7px;color:#ffffff;">
         ${esc(label)}
       </td></tr>
       <tr><td bgcolor="#0a0a0a" class="bg-d c-w m-blk-t" style="background-color:#0a0a0a;padding:18px 24px 0 24px;font-family:${FONT_SANS};font-weight:400;font-size:10px;line-height:20px;letter-spacing:0.7px;color:#ffffff;text-transform:uppercase;">
@@ -1319,8 +1421,8 @@ const RETURN_COPY = {
       <tr><td bgcolor="#0a0a0a" class="bg-d m-totals" style="background-color:#0a0a0a;padding:28px 24px 0 24px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-family:${FONT_SANS};">
           <tr>
-            <td class="c-w m-total" style="font-weight:800;font-size:12px;letter-spacing:1.44px;color:#ffffff;">REFUNDED</td>
-            <td align="right" class="c-w m-total" style="font-weight:800;font-size:12px;letter-spacing:1.44px;color:#ffffff;">${amount}</td>
+            <td class="c-w m-total" style="font-weight:800;font-size:12px;line-height:16px;letter-spacing:1.44px;color:#ffffff;">REFUNDED</td>
+            <td width="120" align="right" class="c-w m-total" style="font-weight:800;font-size:12px;line-height:16px;letter-spacing:1.44px;color:#ffffff;">${amount}</td>
           </tr>
         </table>
       </td></tr>`;
@@ -1363,7 +1465,7 @@ export async function sendReturnUpdate(kind, data) {
 
     const body = `${statusRow(copy.status(d))}
 ${returnStatusLink()}
-      <tr><td bgcolor="#0a0a0a" class="bg-d c-w m-label" style="background-color:#0a0a0a;padding:60px 24px 0 24px;font-family:${FONT_SERIF};font-size:12px;letter-spacing:1.44px;color:#ffffff;">
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w m-label" style="background-color:#0a0a0a;padding:57px 24px 0 24px;font-family:${FONT_SERIF};font-size:12px;letter-spacing:1.44px;color:#ffffff;">
         RETURN SUMMARY
       </td></tr>
 ${hairline(18, 'm-hl-label')}
