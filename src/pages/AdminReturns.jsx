@@ -138,18 +138,26 @@ const AdminReturns = ({ token }) => {
                             </div>
                         )}
                         {r.replacementOrderNumber && <div><dt>REPLACEMENT</dt><dd>#{r.replacementOrderNumber}</dd></div>}
-                        <div>
-                            <dt>REFUNDABLE</dt>
-                            <dd>
-                                {rs(r.refundablePaise)}
-                                {/* A test order's line is worth its real price while only
-                                    ₹1 was captured, so say that the figure is a cap rather
-                                    than leaving it looking like a miscalculation. */}
-                                {r.lineValuePaise && r.refundablePaise
-                                    && r.lineValuePaise !== r.refundablePaise
-                                    && ` (capped — line is ${rs(r.lineValuePaise)})`}
-                            </dd>
-                        </div>
+                        {/* Refund requests only. On an exchange card the figure
+                            read as money owed — "REFUNDABLE ₹2,499" beside "WANTS
+                            SIZE M → L". Refunding an exchange is still possible,
+                            as the fallback when the wanted size has sold out, and
+                            the secondary REFUND button carries the amount at the
+                            one moment that option is real: the parcel is back. */}
+                        {r.resolution === 'refund' && (
+                            <div>
+                                <dt>REFUNDABLE</dt>
+                                <dd>
+                                    {rs(r.refundablePaise)}
+                                    {/* A test order's line is worth its real price while only
+                                        ₹1 was captured, so say that the figure is a cap rather
+                                        than leaving it looking like a miscalculation. */}
+                                    {r.lineValuePaise && r.refundablePaise
+                                        && r.lineValuePaise !== r.refundablePaise
+                                        && ` (capped — line is ${rs(r.lineValuePaise)})`}
+                                </dd>
+                            </div>
+                        )}
                         <div><dt>FROM</dt><dd>{r.fullName} · {r.email} · {r.phone}</dd></div>
                         <div><dt>RAISED</dt><dd>{new Date(r.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</dd></div>
                         {(r.returnCarrier || r.returnAwb) && (
