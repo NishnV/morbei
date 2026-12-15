@@ -726,3 +726,119 @@ export async function findSiblingVariant(originalVariantId, wantedSize) {
 
     return { variant: match, product };
 }
+
+/**
+ * Admin GraphQL, with the same token retry as adminFetch. GraphQL reports
+ * most failures as 200 with an `errors` array, so those throw too.
+ */
+async function adminGraphql(query, variables = {}, isRetry = false) {
+    const url = `https://${SHOPIFY_DOMAIN}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`;
+    const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': await adminToken() },
+        body: JSON.stringify({ query, variables }),
+        signal: AbortSignal.timeout(20000),
+    });
+    warnOnVersionMismatch(res, 'graphql.json');
+    if (res.status === 401 && !isRetry && canMintTokens) {
+        forgetAdminToken();
+        return adminGraphql(query, variables, true);
+    }
+    const body = await res.json().catch(() => null);
+    if (!res.ok || body?.errors) {
+        const err = new Error(`Shopify Admin GraphQL error ${res.status}: ${JSON.stringify(body?.errors || body).slice(0, 300)}`);
+        err.status = res.status;
+        throw err;
+    }
+    return body.data;
+}
+
+const PRODUCT_FIELDS = `
+    id handle title status totalInventory
+    featuredMedia { preview { image { url } } }
+    priceRangeV2 { minVariantPrice { amount } }
+    compareAtPriceRange { minVariantCompareAtPrice { amount } }
+`;
+
+/** The flat shape the newsletter composer and its email both use. */
+function emailProduct(p) {
+    if (!p?.id) return null;
+    const price = Number(p.priceRangeV2?.minVariantPrice?.amount || 0);
+    const compareAt = Number(p.compareAtPriceRange?.minVariantCompareAtPrice?.amount || 0);
+    return {
+        id: p.id,
+        handle: p.handle,
+        title: p.title,
+        active: p.status === 'ACTIVE',
+        inStock: p.totalInventory == null ? true : Number(p.totalInventory) > 0,
+        image: p.featuredMedia?.preview?.image?.url || null,
+        price,
+        // Only a real reduction. Shopify returns 0 when no compare-at price
+        // is set, and a compare-at below the price is a data-entry slip.
+        compareAt: compareAt > price ? compareAt : null,
+    };
+}
+
+/** Products for the composer's picker, newest-edited first. */
+export async function searchProducts(text = '') {
+    // Shopify's search syntax; quotes and wildcards in the input are
+    // dropped so a stray character cannot turn into a query operator.
+    const term = String(text).replace(/["*:()\\]/g, ' ').trim().slice(0, 60);
+    const query = ['status:active', term && `title:*${term}*`].filter(Boolean).join(' ');
+    const data = await adminGraphql(
+        `query($q: String) { products(first: 24, query: $q, sortKey: UPDATED_AT, reverse: true) {
+            nodes { ${PRODUCT_FIELDS} } } }`,
+        { q: query }
+    );
+    return (data?.products?.nodes || []).map(emailProduct).filter(Boolean);
+}
+
+/**
+ * The products an email names, read fresh. Prices and pictures come from
+ * Shopify at send time, never from what the browser saved, so a price
+ * changed after the draft was written goes out as it is now.
+ */
+export async function productsByIds(ids) {
+    const gids = [...new Set((ids || []).map(String).filter((id) => /^gid:\/\/shopify\/Product\/\d+$/.test(id)))];
+    if (gids.length === 0) return new Map();
+    const data = await adminGraphql(
+        `query($ids: [ID!]!) { nodes(ids: $ids) { ... on Product { ${PRODUCT_FIELDS} } } }`,
+        { ids: gids }
+    );
+    return new Map((data?.nodes || []).map(emailProduct).filter(Boolean).map((p) => [p.id, p]));
+}
+
+/**
+ * Every customer's email address with its marketing consent.
+ *
+ * All customers rather than only the subscribed ones, because a "no" in
+ * Shopify has to win over a "yes" in our own table: someone who signed up
+ * in the footer and later unsubscribed through a Shopify email is still
+ * marked subscribed here.
+ */
+export async function listMarketingConsent() {
+    const out = [];
+    let after = null;
+    for (let page = 0; page < 200; page++) {
+        const data = await adminGraphql(
+            `query($after: String) { customers(first: 250, after: $after) {
+                nodes { defaultEmailAddress { emailAddress marketingState marketingUpdatedAt } }
+                pageInfo { hasNextPage endCursor } } }`,
+            { after }
+        );
+        for (const c of data?.customers?.nodes || []) {
+            const e = c.defaultEmailAddress;
+            if (e?.emailAddress) {
+                out.push({
+                    email: e.emailAddress.trim().toLowerCase(),
+                    state: e.marketingState || 'NOT_SUBSCRIBED',
+                    updatedAt: e.marketingUpdatedAt || null,
+                });
+            }
+        }
+        const info = data?.customers?.pageInfo;
+        if (!info?.hasNextPage) return out;
+        after = info.endCursor;
+    }
+    throw new Error('Shopify customer list did not end after 200 pages');
+}

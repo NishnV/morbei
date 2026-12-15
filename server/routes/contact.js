@@ -1,33 +1,14 @@
 import { Router } from 'express';
-import crypto from 'crypto';
 import { run } from '../db/pg.js';
 import { sendContactNotification, sendRestockRequest, sendNewsletterWelcome } from '../services/email.js';
-import { subscribeToMarketing, setMarketingConsentRevoked } from '../services/shopify-admin.js';
+import { subscribeToMarketing } from '../services/shopify-admin.js';
+import { unsubscribeUrl, validUnsubscribe, recordUnsubscribe } from '../services/unsubscribe.js';
 import { notifySlackError, notifySlackContact } from '../services/slack.js';
 
 const router = Router();
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_EMAIL_LENGTH = 254; // RFC 5321
-
-/**
- * Unsubscribe links must work from an email client with no session, so the
- * token is an HMAC of the address rather than a stored secret — no lookup
- * table, nothing to leak, and it can't be guessed or enumerated.
- */
-function unsubscribeToken(email) {
-    return crypto
-        .createHmac('sha256', process.env.JWT_SECRET)
-        .update(`unsubscribe:${email}`)
-        .digest('hex')
-        .slice(0, 32);
-}
-
-function unsubscribeUrl(email) {
-    const base = (process.env.CLIENT_URL || '').split(',')[0].trim().replace(/\/$/, '');
-    if (!base) return null;
-    return `${base}/unsubscribe?email=${encodeURIComponent(email)}&token=${unsubscribeToken(email)}`;
-}
 
 // POST /api/contact — save submission and email store
 router.post('/', async (req, res) => {
@@ -85,7 +66,8 @@ router.post('/newsletter', async (req, res) => {
         // system of record. Re-subscribing clears a previous opt-out.
         const inserted = await run(
             `INSERT INTO newsletter (email, source, consent_ip) VALUES ($1, $2, $3)
-             ON CONFLICT (email) DO UPDATE SET unsubscribed_at = NULL
+             ON CONFLICT (email) DO UPDATE SET unsubscribed_at = NULL,
+                 source = EXCLUDED.source, consent_ip = EXCLUDED.consent_ip
              WHERE newsletter.unsubscribed_at IS NOT NULL`,
             [email, source, req.ip]
         );
@@ -118,27 +100,11 @@ router.get('/unsubscribe', async (req, res) => {
     try {
         const email = String(req.query.email || '').trim().toLowerCase();
         const token = String(req.query.token || '');
-        if (!EMAIL_RE.test(email) || !token) {
+        if (!validUnsubscribe(email, token)) {
             return res.status(400).json({ error: 'Invalid unsubscribe link' });
         }
 
-        const expected = unsubscribeToken(email);
-        const a = Buffer.from(token);
-        const b = Buffer.from(expected);
-        if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-            return res.status(400).json({ error: 'Invalid unsubscribe link' });
-        }
-
-        await run(
-            `UPDATE newsletter SET unsubscribed_at = now() WHERE email = $1 AND unsubscribed_at IS NULL`,
-            [email]
-        );
-        // Shopify holds the marketing consent that actually gates sending, so
-        // reflect it there too — best-effort, the local flag is already set.
-        setMarketingConsentRevoked(email).catch(err => {
-            console.error('Shopify unsubscribe sync failed:', err.message);
-            notifySlackError('newsletter unsubscribe → Shopify sync failed', err).catch(() => {});
-        });
+        await recordUnsubscribe(email);
 
         res.json({ success: true, email });
     } catch (err) {

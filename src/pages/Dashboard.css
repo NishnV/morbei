@@ -426,3 +426,84 @@
    one that says the number itself is wrong. */
 .dash-row--warn .dash-count,
 .dash-row--warn .dash-rate-note { color: #ff6b6b; }
+
+/* Newsletter composer. The form on the left, the server's own render of
+   the email on the right, so what is previewed is what is sent. */
+.nl-templates { display: flex; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 2.5rem; }
+.nl-row .ret-product { text-transform: none; }
+
+.nl-bar { display: flex; align-items: center; gap: 1rem; margin-bottom: 2rem; flex-wrap: wrap; }
+
+.nl-grid {
+    display: grid;
+    grid-template-columns: minmax(300px, 440px) minmax(0, 1fr);
+    gap: 3rem;
+    align-items: start;
+}
+
+.nl-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.nl-fieldset:disabled { opacity: 0.55; }
+.nl-fieldset .dash-subtitle:first-child { margin-top: 0; }
+
+.nl-field { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 1.1rem; }
+.nl-label { font-size: 9px; letter-spacing: 1.2px; color: rgba(255, 255, 255, 0.55); }
+.nl-hint { font-size: 9px; letter-spacing: 0.6px; line-height: 1.5; color: rgba(255, 255, 255, 0.4); }
+.nl-ok { font-size: 9px; letter-spacing: 0.8px; line-height: 1.6; color: #88c888; margin: 0 0 1.1rem; }
+.nl-field .ret-note { width: 100%; min-width: 0; text-transform: none; font-size: 11px; }
+.nl-textarea { resize: vertical; line-height: 1.6; border: 0.5px solid rgba(255, 255, 255, 0.3) !important; padding: 8px !important; }
+
+.nl-chosen { list-style: none; padding: 0; margin: 0 0 1rem; display: flex; flex-direction: column; gap: 0.6rem; }
+.nl-chosen-item { display: flex; align-items: center; gap: 0.75rem; }
+.nl-chosen-item img, .nl-noimg { width: 36px; height: 45px; object-fit: cover; flex: none; background: #1a1a1a; display: block; }
+.nl-chosen-title { flex: 1; font-size: 10px; letter-spacing: 0.8px; text-transform: uppercase; min-width: 0; }
+.nl-chosen-actions { display: flex; gap: 0.3rem; flex-wrap: wrap; justify-content: flex-end; }
+.nl-chosen-actions .dash-range-btn { padding: 4px 7px; font-size: 9px; }
+.nl-chosen-actions .dash-range-btn:disabled { opacity: 0.3; cursor: default; }
+
+.nl-search { width: 100%; margin-bottom: 0.75rem; text-transform: none; }
+.nl-results {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 0.75rem;
+    max-height: 420px;
+    overflow-y: auto;
+    margin-bottom: 1.5rem;
+}
+.nl-result {
+    background: none;
+    border: 0.5px solid rgba(255, 255, 255, 0.15);
+    color: #fff;
+    padding: 0 0 6px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    text-align: left;
+    font-family: inherit;
+}
+.nl-result:hover { border-color: rgba(255, 255, 255, 0.6); }
+.nl-result img, .nl-result .nl-noimg { width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: cover; }
+.nl-result-title { font-size: 9px; letter-spacing: 0.6px; padding: 0 6px; text-transform: uppercase; }
+.nl-result-price { font-size: 8px; letter-spacing: 0.6px; padding: 0 6px; color: rgba(255, 255, 255, 0.6); }
+.nl-result-price s { color: rgba(255, 255, 255, 0.35); }
+
+.nl-issues { margin: 1.5rem 0; }
+.nl-issues p { margin: 0 0 0.4rem; }
+
+.nl-step { padding-top: 1.5rem; margin-top: 1.5rem; border-top: 0.5px solid rgba(255, 255, 255, 0.12); }
+.nl-step .ret-btn { margin-bottom: 0.75rem; }
+.nl-confirm .ret-note { width: 100%; margin-bottom: 0.5rem; }
+.nl-delete { display: block; margin-top: 1.5rem; font-size: 9px; letter-spacing: 1px; }
+
+.nl-progress { height: 2px; background: rgba(255, 255, 255, 0.12); margin-bottom: 1.25rem; }
+.nl-progress span { display: block; height: 100%; background: #fff; transition: width 0.4s; }
+
+.nl-preview { position: sticky; top: 90px; display: flex; flex-direction: column; gap: 1rem; align-items: center; min-width: 0; }
+.nl-frame { border: 0.5px solid rgba(255, 255, 255, 0.15); background: #0a0a0a; display: block; max-width: 100%; }
+.nl-frame--desktop { width: 100%; }
+.nl-frame--phone { width: 375px; }
+
+@media (--mobile) {
+    .nl-grid { grid-template-columns: 1fr; }
+    .nl-preview { position: static; }
+}

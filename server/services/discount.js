@@ -132,3 +132,74 @@ export async function checkWelcomeOffer() {
     console.warn(`Welcome email: ${message}`);
     notifySlackError('Welcome email discount is misconfigured', new Error(message)).catch(() => {});
 }
+
+/**
+ * Any discount code, described for a newsletter.
+ *
+ * The same rule as the welcome offer: a code in an email is a promise the
+ * shop has to keep at the till, so it is a question for Shopify rather than
+ * a word in a template. The newsletter composer shows the answer as it is
+ * typed and refuses to send a code that is missing, inactive or expired.
+ *
+ * Cached for a minute per code: the composer re-renders its preview as the
+ * owner types, and the answer does not change that often.
+ *
+ * @returns {Promise<{code, label, endsAt, oncePerCustomer}|{error}>}
+ */
+const codeCache = new Map();
+const CODE_TTL_MS = 60 * 1000;
+
+export async function describeDiscountCode(rawCode) {
+    const code = String(rawCode || '').trim().toUpperCase();
+    if (!code) return { error: 'no code given' };
+    if (!/^[A-Z0-9_-]{2,40}$/.test(code)) return { error: 'a code is letters, numbers, - and _ only' };
+
+    const hit = codeCache.get(code);
+    if (hit && Date.now() - hit.at < CODE_TTL_MS) return hit.answer;
+
+    const res = await fetch(
+        `https://${process.env.SHOPIFY_STORE_DOMAIN}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`,
+        {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': await adminToken() },
+            body: JSON.stringify({
+                query: `query($code: String!) { codeDiscountNodeByCode(code: $code) { codeDiscount {
+                    __typename
+                    ... on DiscountCodeBasic { status endsAt appliesOncePerCustomer
+                        customerGets { value {
+                            ... on DiscountPercentage { percentage }
+                            ... on DiscountAmount { amount { amount currencyCode } } } } }
+                    ... on DiscountCodeFreeShipping { status endsAt appliesOncePerCustomer }
+                    ... on DiscountCodeBxgy { status endsAt }
+                } } }`,
+                variables: { code },
+            }),
+            signal: AbortSignal.timeout(10000),
+        }
+    );
+    const body = await res.json().catch(() => null);
+    // Shopify unreachable is not an answer about the code. Thrown, so the
+    // caller says "could not check" rather than "does not exist".
+    if (!res.ok || body?.errors) {
+        throw new Error(`Shopify discount lookup failed (${res.status}): ${JSON.stringify(body?.errors || '').slice(0, 200)}`);
+    }
+
+    const d = body?.data?.codeDiscountNodeByCode?.codeDiscount;
+    let answer;
+    if (!d) {
+        answer = { error: `there is no code ${code} in Shopify` };
+    } else if (d.status !== 'ACTIVE') {
+        answer = { error: `${code} is ${String(d.status).toLowerCase()} in Shopify, not active` };
+    } else {
+        const v = d.customerGets?.value;
+        let label = null;
+        if (v?.percentage != null) label = `${Math.round(v.percentage * 100)}% off`;
+        else if (v?.amount?.amount != null) label = `${money(v.amount.amount, v.amount.currencyCode)} off`;
+        else if (d.__typename === 'DiscountCodeFreeShipping') label = 'free shipping';
+        answer = label
+            ? { code, label, endsAt: d.endsAt || null, oncePerCustomer: Boolean(d.appliesOncePerCustomer) }
+            : { error: `${code} is a ${d.__typename}, which cannot be described in one line — use a percentage, amount or free-shipping code` };
+    }
+    codeCache.set(code, { at: Date.now(), answer });
+    return answer;
+}

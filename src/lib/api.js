@@ -326,6 +326,27 @@ export const adminAPI = {
     // was placed under. The server refuses a domain that cannot receive mail.
     setOrderEmail: (token, id, email) =>
         adminFetch(`/orders/${id}/email`, token, { method: 'POST', body: JSON.stringify({ email }) }),
+    // The newsletter composer. Drafts save as they are typed; a send needs
+    // a test of the exact content first, and the subscriber count it was
+    // shown, which the server re-checks.
+    newsletter: {
+        list: (token) => adminFetch('/newsletter/campaigns', token),
+        get: (token, id) => adminFetch(`/newsletter/campaigns/${id}`, token),
+        create: (token, { content, from } = {}) =>
+            adminFetch('/newsletter/campaigns', token, { method: 'POST', body: JSON.stringify({ content, from }) }),
+        save: (token, id, content) =>
+            adminFetch(`/newsletter/campaigns/${id}`, token, { method: 'PUT', body: JSON.stringify({ content }) }),
+        remove: (token, id) => adminFetch(`/newsletter/campaigns/${id}`, token, { method: 'DELETE' }),
+        preview: (token, content) =>
+            adminFetch('/newsletter/preview', token, { method: 'POST', body: JSON.stringify({ content }) }),
+        test: (token, id, to) =>
+            adminFetch(`/newsletter/campaigns/${id}/test`, token, { method: 'POST', body: JSON.stringify({ to }) }),
+        send: (token, id, expectedCount) =>
+            adminFetch(`/newsletter/campaigns/${id}/send`, token, { method: 'POST', body: JSON.stringify({ expectedCount }) }),
+        stop: (token, id) => adminFetch(`/newsletter/campaigns/${id}/stop`, token, { method: 'POST' }),
+        audience: (token) => adminFetch('/newsletter/audience', token),
+        products: (token, q) => adminFetch(`/newsletter/products?q=${encodeURIComponent(q || '')}`, token),
+    },
 };
 
 // Returns — the lookup and submit are callable signed out; myOrders is not.

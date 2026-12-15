@@ -195,6 +195,42 @@ export async function initDB() {
         ALTER TABLE newsletter ADD COLUMN IF NOT EXISTS consent_ip TEXT;
         ALTER TABLE newsletter ADD COLUMN IF NOT EXISTS unsubscribed_at TIMESTAMPTZ;
 
+        -- Newsletters composed in the dashboard. content is the editor's
+        -- fields as they were saved; tested_hash is the hash of the content
+        -- a test was last sent for, so a send can require that the version
+        -- going out is the version somebody looked at.
+        CREATE TABLE IF NOT EXISTS newsletter_campaigns (
+            id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            content JSONB NOT NULL DEFAULT '{}'::jsonb,
+            status TEXT NOT NULL DEFAULT 'draft',
+            tested_hash TEXT,
+            tested_at TIMESTAMPTZ,
+            tested_to TEXT,
+            sent_hash TEXT,
+            api_base TEXT,
+            last_error TEXT,
+            started_at TIMESTAMPTZ,
+            finished_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        -- One row per address per campaign, written before anything is sent.
+        -- The unique key is what makes a send safe to resume after a crash,
+        -- a redeploy or a provider limit: an address is either still queued
+        -- or it is done, and nothing is ever queued twice.
+        CREATE TABLE IF NOT EXISTS newsletter_deliveries (
+            id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            campaign_id INTEGER NOT NULL REFERENCES newsletter_campaigns(id),
+            email TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'queued',
+            error TEXT,
+            provider_id TEXT,
+            sent_at TIMESTAMPTZ,
+            UNIQUE (campaign_id, email)
+        );
+        CREATE INDEX IF NOT EXISTS newsletter_deliveries_queue
+            ON newsletter_deliveries (campaign_id, status, id);
+
         CREATE TABLE IF NOT EXISTS wishlist (
             id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
             user_id INTEGER NOT NULL REFERENCES users(id),

@@ -333,7 +333,8 @@ function protectFromGmailInversion(html) {
  * reads as MORBEI rather than a broken-image icon.
  */
 function shell({ title, eyebrow, heading, intro = '', body = '', cta, media = '',
-    footerNote = '', isTest = false, footerTop = 44, logoGap = 40, phone = {} }) {
+    footerNote = '', isTest = false, footerTop = 44, logoGap = 40, phone = {}, hero = '', preheader = '',
+    extraCss = '' }) {
     // Fixed at the design's 16px / 1.92px rather than sized by string
     // length. The old rule gave "THANK YOU" 34px — more than twice the
     // design — and a longer heading 24px, so no two emails agreed.
@@ -387,10 +388,14 @@ ${PHONE_CSS}
 @media only screen and (max-width: 359px) {
   .m-col { padding-left:12px !important; padding-right:12px !important; }
 }
-</style>
+</style>${extraCss ? `
+<style>
+${extraCss}
+</style>` : ''}
 </head>
 <body class="body bg-d" style="margin:0;padding:0;background:#0a0a0a;background-color:#0a0a0a;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#0a0a0a" class="bg-d"
+${preheader ? `<div style="display:none;max-height:0;max-width:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#0a0a0a;opacity:0;">${esc(preheader)}${'&nbsp;&zwnj;'.repeat(60)}</div>
+` : ''}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#0a0a0a" class="bg-d"
        background="${SITE_URL}/email-bg.png"
        style="background-color:#0a0a0a;background-image:url('${SITE_URL}/email-bg.png');background-repeat:repeat;margin:0;padding:0;">
   <tr><td align="center" bgcolor="#0a0a0a" class="bg-d m-col" style="padding:0;background-color:#0a0a0a;">
@@ -444,6 +449,8 @@ ${PHONE_CSS}
       <!-- The rest of the gap to the heading, outside the logo's band, so
            where that band shows it sits evenly round the wordmark. -->
       <tr><td class="m-gap" style="padding:${Math.max(0, Number(logoGap) - 13)}px 0 0 0;font-size:0;line-height:0;">&nbsp;</td></tr>
+${hero ? `${hero}
+      <tr><td style="padding:40px 0 0 0;font-size:0;line-height:0;">&nbsp;</td></tr>` : ''}
 ${isTest ? `
       <tr><td align="center" style="padding:0 24px 24px 24px;">
         <div class="c-a br" style="border:1px solid #d08a28;color:#d08a28;font-family:${FONT_SANS};font-size:11px;letter-spacing:0.2em;padding:8px 0;">TEST ORDER — CHARGED RS. 1</div>
@@ -1265,7 +1272,9 @@ export async function sendNewsletterWelcome(email, unsubscribeUrl) {
         from: STORE_FROM,
         to: email,
         subject: 'Welcome to MORBEI',
-        ...(unsubscribeUrl ? { list: { unsubscribe: { url: unsubscribeUrl } } } : {}),
+        // This used to pass nodemailer's `list` option, which deliver() never
+        // forwarded, so the header was never sent. Now it is.
+        ...(unsubscribeUrl ? { headers: { 'List-Unsubscribe': `<${unsubscribeUrl}>` } } : {}),
         html: shell({
             title: 'Welcome to MORBEI',
             heading: "YOU'RE ON THE LIST",
@@ -1499,4 +1508,168 @@ ${hairline(58, 'm-hl-close')}`;
         subject: copy.subject(orderNo),
         html,
     });
+}
+
+/* ───────────────────────── Newsletter ───────────────────────── */
+
+/** Who a newsletter is from and where replies go — the store, as for every email. */
+export const NEWSLETTER_SENDER = { from: STORE_FROM, replyTo: STORE_EMAIL || undefined };
+
+/** A link the owner typed: a path on the site, or a full https address. */
+export function siteLink(href) {
+    const v = String(href || '').trim();
+    if (!v) return `${SITE_URL}/shop/all`;
+    if (v.startsWith('/')) return `${SITE_URL}${v}`;
+    return v;
+}
+
+// Shopify's CDN crops on request, so every product photo is exactly 4:5 and
+// exactly the size the cell asks for. A photo that came out a fraction of a
+// pixel tall would put a seam round the text under it in Gmail's dark mode
+// (see GMAIL_CSS), and mixed shapes would make the grid uneven anyway.
+function cropped(url, w, h) {
+    if (!url) return '';
+    if (!/^https:\/\/cdn\.shopify\.com\//.test(url)) return url;
+    return `${url}${url.includes('?') ? '&' : '?'}width=${w}&height=${h}&crop=center`;
+}
+
+/**
+ * The owner's message: paragraphs split on blank lines, single line breaks
+ * kept, and **double asterisks** for the white emphasis the welcome email
+ * uses. Escaped first, so nothing typed can become markup.
+ */
+function newsletterParagraphs(text) {
+    return String(text || '')
+        .split(/\n\s*\n/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .map((p) => esc(p)
+            .replace(/\*\*(.+?)\*\*/g, '<strong class="c-w" style="color:#ffffff;">$1</strong>')
+            .replace(/\n/g, '<br>'));
+}
+
+// Two photos side by side need the full 755 column, so anything narrower
+// stacks them — at 360 each they do not fit beside each other below about
+// 800 wide. Phones then step the photo down to 232 by 290, which still fits
+// a 360-wide screen inside the phone design's margins.
+const NEWSLETTER_CSS = `
+@media only screen and (max-width: 800px) {
+  .m-np-cell { display:block !important; width:100% !important; padding:0 0 34px 0 !important; }
+}
+@media only screen and (max-width: 480px) {
+  .m-hero { height:370px !important; }
+  .m-np-img { width:232px !important; height:290px !important; }
+  .m-np-t { font-size:8px !important; line-height:15px !important; letter-spacing:0.96px !important; }
+  .m-np-title { padding-top:12px !important; }
+  .m-np-h { font-size:8px !important; line-height:15px !important; letter-spacing:0.96px !important; padding-top:40px !important; }
+  .m-disc-code { font-size:14px !important; line-height:24px !important; }
+  .m-disc-t { font-size:7px !important; line-height:15px !important; }
+}
+`;
+
+function productCard(p) {
+    const href = `${SITE_URL}/product/${encodeURIComponent(p.handle)}`;
+    const price = p.compareAt
+        ? `<span class="c-m" style="color:#8a8a8a;text-decoration:line-through;font-weight:300;">${rupees(p.compareAt)}</span>&nbsp;&nbsp;${rupees(p.price)}`
+        : rupees(p.price);
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+          <tr><td align="center" style="padding:0;">
+            <a href="${esc(href)}" style="text-decoration:none;"><img src="${esc(cropped(p.image, 720, 900))}" width="360" height="450" alt="${esc(p.title)}" class="m-np-img"
+                 style="display:block;width:360px;height:450px;border:0;margin:0 auto;object-fit:cover;background-color:#1a1a1a;color:#8a8a8a;font-family:${FONT_SANS};font-size:10px;"></a>
+          </td></tr>
+          <tr><td align="center" class="c-w m-np-t m-np-title" style="padding:17px 0 0 0;font-family:${FONT_SANS};font-weight:800;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;text-transform:uppercase;">
+            ${esc(p.title)}
+          </td></tr>
+          <tr><td align="center" class="c-w m-np-t" style="padding:0;font-family:${FONT_SANS};font-weight:800;font-size:8px;line-height:20px;letter-spacing:0.96px;color:#ffffff;white-space:nowrap;">
+            ${price}
+          </td></tr>
+          <tr><td align="center" class="m-np-t" style="padding:4px 0 0 0;font-family:${FONT_SANS};font-size:8px;line-height:20px;letter-spacing:0.96px;">
+            <a href="${esc(href)}" class="c-w" style="color:#ffffff;text-decoration:underline;font-size:8px;">SHOP NOW</a>
+          </td></tr>
+        </table>`;
+}
+
+function productGrid(products, title) {
+    if (!products.length) return '';
+    const rows = [];
+    for (let i = 0; i < products.length; i += 2) rows.push(products.slice(i, i + 2));
+    const heading = title ? `
+      <tr><td align="center" class="c-w m-np-h" style="padding:57px 24px 0 24px;font-family:${FONT_SANS};font-weight:800;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;text-transform:uppercase;">
+        ${esc(title)}
+      </td></tr>` : '';
+    return `${heading}
+      <tr><td style="padding:${title ? 24 : 57}px 24px 0 24px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+          ${rows.map((pair, r) => `<tr>
+            ${pair.length === 1
+        ? `<td align="center" valign="top" colspan="2" class="m-np-cell" style="padding:0 0 ${r === rows.length - 1 ? 0 : 40}px 0;">${productCard(pair[0])}</td>`
+        : pair.map((p, c) => `<td width="50%" valign="top" class="m-np-cell" style="width:50%;padding:0 ${c === 0 ? 17 : 0}px ${r === rows.length - 1 ? 0 : 40}px ${c === 1 ? 17 : 0}px;">${productCard(p)}</td>`).join('')}
+          </tr>`).join('')}
+        </table>
+      </td></tr>`;
+}
+
+function discountBox(discount, note) {
+    if (!discount) return '';
+    const ends = discount.endsAt
+        ? ` · UNTIL ${new Date(discount.endsAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }).toUpperCase()}`
+        : '';
+    return `
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:44px 24px 0 24px;">
+        ${gmailKeep(`<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0">
+          <tr><td align="center" class="br gm-skip" style="border:1px solid #ffffff;padding:20px 40px;">
+            <div class="c-w m-disc-t" style="font-family:${FONT_SANS};font-weight:300;font-size:8px;line-height:15px;letter-spacing:1.6px;color:#ffffff;">USE CODE</div>
+            <div class="c-w m-disc-code" style="padding-top:4px;font-family:${FONT_SERIF};font-size:18px;line-height:28px;letter-spacing:3px;color:#ffffff;">${esc(discount.code)}</div>
+            <div class="c-w m-disc-t" style="padding-top:4px;font-family:${FONT_SANS};font-weight:800;font-size:8px;line-height:15px;letter-spacing:1.2px;color:#ffffff;text-transform:uppercase;">${esc(discount.label)}${esc(ends)}</div>
+            ${note ? `<div class="c-m m-disc-t" style="padding-top:2px;font-family:${FONT_SANS};font-weight:300;font-size:8px;line-height:15px;letter-spacing:1px;color:#8a8a8a;text-transform:uppercase;">${esc(note)}</div>` : ''}
+          </td></tr>
+        </table>`)}
+      </td></tr>`;
+}
+
+/**
+ * A newsletter, as the composer previews it and as every subscriber gets it.
+ *
+ * `products` and `discount` are what Shopify said at render time, never what
+ * the browser saved. The unsubscribe link is a placeholder in the preview and
+ * per recipient in a real send.
+ */
+export function renderNewsletter({ content, products = [], discount = null, unsubscribeUrl = '#' }) {
+    const c = content || {};
+    // A Shopify original can be several megabytes; ask the CDN for twice
+    // the column instead.
+    const heroSrc = c.heroImage && /^https:\/\/cdn\.shopify\.com\//.test(c.heroImage) && !/[?&]width=/.test(c.heroImage)
+        ? `${c.heroImage}${c.heroImage.includes('?') ? '&' : '?'}width=1118`
+        : c.heroImage;
+    const hero = c.heroImage ? `
+      <tr><td align="center" style="padding:0;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:559px;margin:0 auto;">
+          <tr><td align="center" height="700" bgcolor="#0a0a0a" class="bg-d m-hero gm-skip"
+                  background="${esc(heroSrc)}"
+                  style="height:700px;background-color:#0a0a0a;background-image:url('${esc(heroSrc)}');background-size:cover;background-position:center;background-repeat:no-repeat;">
+            <a href="${esc(siteLink(c.ctaLink))}" style="display:block;height:100%;text-decoration:none;">&nbsp;</a>
+          </td></tr>
+        </table>
+      </td></tr>` : '';
+
+    const paras = newsletterParagraphs(c.body);
+    const body = [
+        paras.length ? messageBody(paras) : '',
+        discountBox(discount, c.discountNote),
+        productGrid(products, c.productsTitle),
+    ].join('');
+
+    const html = shell({
+        title: c.subject,
+        heading: c.heading,
+        intro: c.intro ? esc(c.intro) : '',
+        preheader: c.preheader,
+        hero,
+        body,
+        cta: c.ctaLabel ? { label: c.ctaLabel, href: siteLink(c.ctaLink) } : undefined,
+        extraCss: NEWSLETTER_CSS,
+        footerNote: `<span class="c-m" style="color:#8a8a8a;font-size:8px;line-height:15px;">YOU SIGNED UP FOR NEWS FROM MORBEI.</span><br>`
+            + `<a href="${esc(unsubscribeUrl)}" class="c-m" style="color:#8a8a8a;font-size:8px;text-decoration:underline;">UNSUBSCRIBE</a>`,
+    });
+    return { subject: c.subject, html };
 }

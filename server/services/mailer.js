@@ -21,8 +21,11 @@ import nodemailer from 'nodemailer';
  */
 
 const RESEND_API_KEY = process.env.RESEND_API_KEY;
-const RESEND_SEND_URL = 'https://api.resend.com/emails';
-const RESEND_DOMAINS_URL = 'https://api.resend.com/domains';
+// Overridable only so a local test can point it at a stand-in; production
+// never sets it.
+const RESEND_BASE = (process.env.RESEND_API_URL || 'https://api.resend.com').replace(/\/$/, '');
+const RESEND_SEND_URL = `${RESEND_BASE}/emails`;
+const RESEND_DOMAINS_URL = `${RESEND_BASE}/domains`;
 
 const SMTP_HOST = process.env.SMTP_HOST || 'smtp.gmail.com';
 const SMTP_PORT = parseInt(process.env.SMTP_PORT || '587');
@@ -67,9 +70,9 @@ const SEND_TIMEOUT_MS = 15000;
  * Throws on failure, like sendMail did — every caller already treats a
  * rejected send as non-fatal and logs or alerts on it.
  */
-export async function deliver({ from, to, replyTo, subject, html }) {
+export async function deliver({ from, to, replyTo, subject, html, headers }) {
     if (!usingResend) {
-        return transporter.sendMail({ from, to, replyTo, subject, html });
+        return transporter.sendMail({ from, to, replyTo, subject, html, ...(headers ? { headers } : {}) });
     }
 
     const body = {
@@ -80,6 +83,7 @@ export async function deliver({ from, to, replyTo, subject, html }) {
         subject,
         html,
         ...(replyTo ? { reply_to: replyTo } : {}),
+        ...(headers ? { headers } : {}),
     };
 
     let res;
@@ -109,6 +113,82 @@ export async function deliver({ from, to, replyTo, subject, html }) {
         throw new Error(`Resend refused the message (${res.status}): ${data?.message || data?.name || 'no detail given'}`);
     }
     return data;
+}
+
+/**
+ * Send up to 100 messages in one request — the newsletter's path.
+ *
+ * Resend's batch endpoint takes 100 at a time, and its default rate limit is
+ * a handful of requests a second, so one call per subscriber would spend
+ * minutes being throttled. The idempotency key makes a retried batch a
+ * no-op at Resend for 24 hours, which is what lets a send interrupted
+ * between "Resend accepted it" and "we wrote that down" resume without
+ * mailing anyone twice.
+ *
+ * Resolves to one { id } or { error } per message, in order. Throws only
+ * when the whole batch was refused, with `status` on the error so the
+ * caller can tell a rate limit or a spent quota (stop and resume later)
+ * from a bad message.
+ */
+export const BATCH_SIZE = 100;
+const BATCH_TIMEOUT_MS = 30000;
+
+export async function deliverBatch(messages, { idempotencyKey } = {}) {
+    if (!usingResend) {
+        // SMTP has no batch, so one at a time; a refused address fails on
+        // its own and the rest still go.
+        const out = [];
+        for (const m of messages) {
+            try {
+                const info = await transporter.sendMail({ ...m, ...(m.headers ? { headers: m.headers } : {}) });
+                out.push({ id: info?.messageId || null });
+            } catch (err) {
+                out.push({ error: err.message });
+            }
+        }
+        return out;
+    }
+
+    const body = messages.map((m) => ({
+        from: m.from,
+        to: [m.to],
+        subject: m.subject,
+        html: m.html,
+        ...(m.replyTo ? { reply_to: m.replyTo } : {}),
+        ...(m.headers ? { headers: m.headers } : {}),
+    }));
+
+    let res;
+    try {
+        res = await fetch(`${RESEND_SEND_URL}/batch`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${RESEND_API_KEY}`,
+                ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+            },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(BATCH_TIMEOUT_MS),
+        });
+    } catch (err) {
+        const e = new Error(
+            err.name === 'TimeoutError' || err.name === 'AbortError'
+                ? `Resend did not respond within ${BATCH_TIMEOUT_MS / 1000}s`
+                : `Could not reach Resend: ${err.message}`
+        );
+        e.status = 0;
+        throw e;
+    }
+
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+        const e = new Error(`Resend refused the batch (${res.status}): ${data?.message || data?.name || 'no detail given'}`);
+        e.status = res.status;
+        e.name = data?.name || e.name;
+        throw e;
+    }
+    const ids = Array.isArray(data?.data) ? data.data : [];
+    return messages.map((_, i) => (ids[i]?.id ? { id: ids[i].id } : { error: 'Resend returned no id for this message' }));
 }
 
 /**

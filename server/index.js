@@ -13,6 +13,9 @@ import eventsRoutes from './routes/events.js';
 import returnsRoutes from './routes/returns.js';
 import feedbackRoutes from './routes/feedback.js';
 import adminRoutes from './routes/admin.js';
+import newsletterAdminRoutes from './routes/newsletter-admin.js';
+import newsletterRoutes from './routes/newsletter.js';
+import { resumeInterruptedSends } from './services/newsletter.js';
 import wishlistRoutes from './routes/wishlist.js';
 import { notifySlackError } from './services/slack.js';
 import { startReconciler } from './services/reconcile.js';
@@ -123,7 +126,11 @@ const apiLimiter = rateLimit({
   // exactly the notifications we most need during a sale.
   // Analytics is chatty by design — several events per session — and must
   // never spend the budget a checkout needs. It carries its own limit below.
-  skip: (req) => req.path === '/payment/webhook' || req.path.startsWith('/events'),
+  // One-click unsubscribes are POSTed by the mail providers' own servers, so
+  // many recipients share a handful of Google and Apple addresses. They get
+  // their own budget below rather than spending each other's.
+  skip: (req) => req.path === '/payment/webhook' || req.path.startsWith('/events')
+    || req.path === '/newsletter/unsubscribe',
 });
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false, message: limitMsg });
 const contactLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false, message: limitMsg });
@@ -210,14 +217,23 @@ app.use('/api/feedback', feedbackRoutes);
 // a day per address — while returns and the order lookup, which are far less
 // powerful, were each capped at 30. This token reads every customer's address
 // and issues refunds.
+//
+// Only failed requests count. A wrong token is a 401, so guessing is still
+// capped at 30 per 15 minutes; but the newsletter composer previews as the
+// owner types and polls while it sends, and counting those spent the whole
+// budget in a minute of real use.
 app.use('/api/dashboard', rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 30,
+    skipSuccessfulRequests: true,
     standardHeaders: true,
     legacyHeaders: false,
     message: limitMsg,
 }));
+app.use('/api/dashboard/newsletter', newsletterAdminRoutes);
 app.use('/api/dashboard', adminRoutes);
+app.use('/api/newsletter', rateLimit({ windowMs: 15 * 60 * 1000, max: 600, standardHeaders: true, legacyHeaders: false, message: limitMsg }));
+app.use('/api/newsletter', newsletterRoutes);
 
 app.use('/api/wishlist', wishlistRoutes);
 
@@ -297,6 +313,11 @@ initDB()
     // Safety net below the webhook: recovers orders where money was captured
     // but fulfilment never completed. Runs shortly after boot, then hourly.
     startReconciler();
+
+    // A redeploy in the middle of a newsletter send kills the sender; carry
+    // on from the delivery log, which knows exactly who is still waiting.
+    resumeInterruptedSends().catch((err) =>
+      console.error('Newsletter resume check failed:', err.message));
 
     // Every redeploy sends SIGTERM. Without a handler the process dies
     // instantly, killing whatever was in flight — including a /verify that has
