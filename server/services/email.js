@@ -209,7 +209,7 @@ function itemRowsHtml(cartLines, { showPrice = false } = {}) {
  */
 const PHONE_CSS = `
   .m-col { padding-left:36px !important; padding-right:36px !important; }
-  .m-logo { padding-top:16px !important; }
+  .m-logo { padding-top:16px !important; padding-bottom:16px !important; }
   .m-logo-img { width:109px !important; }
   .m-h { font-size:14px !important; line-height:24px !important; letter-spacing:1.4px !important; padding-left:34px !important; padding-right:34px !important; }
   .m-intro { font-size:8px !important; line-height:15px !important; letter-spacing:0.8px !important; }
@@ -248,7 +248,7 @@ const PHONE_CSS = `
 /** One email's own phone header spacing, from its phone frame. */
 function phoneHeaderCss({ logoGap = 25, introTop, deliveryTop, labelTop } = {}) {
     return [
-        `.m-logo { padding-bottom:${Number(logoGap)}px !important; }`,
+        `.m-gap { padding-top:${Math.max(0, Number(logoGap) - 16)}px !important; }`,
         introTop != null ? `.m-intro { padding-top:${Number(introTop)}px !important; }` : '',
         deliveryTop != null ? `.m-dl { padding-top:${Number(deliveryTop)}px !important; }` : '',
         labelTop != null ? `.m-label { padding-top:${Number(labelTop)}px !important; }` : '',
@@ -361,10 +361,20 @@ ${PHONE_CSS}
            image is 143 wide and sits 13 from the top. logoGap is the space
            down to the heading, which the designs set differently: welcome
            and confirmed sit higher than shipped and delivered. -->
-      <tr><td align="center" class="m-logo" style="padding:13px 24px ${Number(logoGap)}px 24px;">
+      <!-- Gmail on iPhone, in dark mode, inverts every colour in an email,
+           so this dark ground comes out near-white and the text near-black.
+           It never inverts images, so the white wordmark stayed white and
+           all but vanished. It also leaves background images alone, and a
+           one-colour gradient is an image: this row keeps its dark ground
+           there, and the wordmark on it. Everywhere else the gradient is the
+           same #0a0a0a as the colour under it, so nothing changes. -->
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d m-logo" style="padding:13px 24px 13px 24px;background-color:#0a0a0a;background-image:linear-gradient(#0a0a0a,#0a0a0a);">
         <img src="${SITE_URL}/email-logo.png" width="143" alt="MORBEI" class="c-w m-logo-img"
              style="display:block;width:143px;max-width:60%;height:auto;border:0;margin:0 auto;color:#ffffff;font-family:${FONT_SANS};font-size:18px;letter-spacing:0.42em;">
       </td></tr>
+      <!-- The rest of the gap to the heading, outside the logo's band, so
+           where that band shows it sits evenly round the wordmark. -->
+      <tr><td class="m-gap" style="padding:${Math.max(0, Number(logoGap) - 13)}px 0 0 0;font-size:0;line-height:0;">&nbsp;</td></tr>
 ${isTest ? `
       <tr><td align="center" style="padding:0 24px 24px 24px;">
         <div class="c-a br" style="border:1px solid #d08a28;color:#d08a28;font-family:${FONT_SANS};font-size:11px;letter-spacing:0.2em;padding:8px 0;">TEST ORDER — CHARGED RS. 1</div>
