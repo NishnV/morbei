@@ -102,7 +102,8 @@ function thumb(url, width = 160) {
     return `${url}${url.includes('?') ? '&' : '?'}width=${width}`;
 }
 
-const rupees = (n) => `RS. ${Number(n || 0).toLocaleString('en-IN')}`;
+// As the designs print it — "RS. 7650", no thousands separator.
+const rupees = (n) => `RS. ${Number(n || 0).toLocaleString('en-IN', { useGrouping: false, maximumFractionDigits: 2 })}`;
 
 // Standard is free and slow, priority is paid and quick. The confirmation
 // page quotes 7–14 days whatever was chosen, which is wrong for priority.
@@ -130,14 +131,14 @@ function deliveryByDate(order) {
 }
 
 /** The dated line, at the size the designs give it. */
-const deliveryRow = (order) => `
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:34px 24px 0 24px;font-family:${FONT_SANS};font-weight:300;font-size:15px;letter-spacing:1.5px;color:#ffffff;">
+const deliveryRow = (order, top = 24) => `
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:${top}px 24px 0 24px;font-family:${FONT_SANS};font-weight:300;font-size:15px;letter-spacing:1.5px;color:#ffffff;">
         ESTIMATED DELIVERY BY ${deliveryByDate(order)}
       </td></tr>`;
 
 /** The underlined link the order designs use in place of a filled button. */
-const statusLinkRow = () => `
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:20px 24px 0 24px;">
+const statusLinkRow = (top = 13) => `
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:${top}px 24px 0 24px;">
         <a href="${SITE_URL}/order-details" class="c-w" style="font-family:${FONT_SANS};font-weight:300;font-size:10px;letter-spacing:1px;color:#ffffff;text-decoration:underline;">CHECK ORDER STATUS</a>
       </td></tr>`;
 
@@ -158,7 +159,11 @@ function lineOptions(l) {
  * it cost. A line with no image keeps its cell, so the text stays aligned.
  */
 function itemRowsHtml(cartLines, { showPrice = false } = {}) {
-    return (cartLines || []).map((l) => {
+    const lines = cartLines || [];
+    return lines.map((l, i) => {
+        // 135 between rows and 34 from the last to the hairline under it, as
+        // the designs space them.
+        const below = i === lines.length - 1 ? 33 : 37;
         const options = lineOptions(l);
         const img = thumb(l.image);
         // Sizes, weights and colours are the design's, not approximations
@@ -169,15 +174,15 @@ function itemRowsHtml(cartLines, { showPrice = false } = {}) {
         // two shades flatter than the Figma. The weight carries the
         // difference instead, which is how the design draws it.
         return `<tr>
-            <td width="78" valign="top" style="padding:0 16px 36px 0;">
+            <td width="78" valign="top" style="padding:0 16px ${below}px 0;">
                 ${img ? `<img src="${esc(img)}" width="78" alt="" style="display:block;width:78px;height:auto;border:0;">` : ''}
             </td>
-            <td valign="top" style="padding:0 0 36px 0;font-family:${FONT_SANS};">
+            <td valign="top" style="padding:0 0 ${below}px 0;font-family:${FONT_SANS};">
                 <div class="c-w" style="font-weight:800;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;text-transform:uppercase;">${esc(l.title)}</div>
                 ${options ? `<div class="c-w" style="font-weight:300;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;text-transform:uppercase;">${esc(options)}</div>` : ''}
                 ${Number(l.quantity) > 0 ? `<div class="c-w" style="font-weight:300;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;">QTY ${Number(l.quantity)}</div>` : ''}
             </td>
-            ${showPrice ? `<td valign="top" align="right" class="c-w" style="padding:0 0 36px 0;font-family:${FONT_SANS};font-weight:800;font-size:8px;letter-spacing:0.96px;color:#ffffff;white-space:nowrap;">
+            ${showPrice ? `<td valign="top" align="right" class="c-w" style="padding:0 0 ${below}px 0;font-family:${FONT_SANS};font-weight:800;font-size:8px;letter-spacing:0.96px;color:#ffffff;white-space:nowrap;">
                 ${rupees(l.price * l.quantity)}
             </td>` : ''}
         </tr>`;
@@ -199,7 +204,7 @@ function itemRowsHtml(cartLines, { showPrice = false } = {}) {
  * reads as MORBEI rather than a broken-image icon.
  */
 function shell({ title, eyebrow, heading, intro = '', body = '', cta, media = '',
-    footerNote = '', isTest = false, footerTop = 44 }) {
+    footerNote = '', isTest = false, footerTop = 44, logoGap = 40 }) {
     // Fixed at the design's 16px / 1.92px rather than sized by string
     // length. The old rule gave "THANK YOU" 34px — more than twice the
     // design — and a longer heading 24px, so no two emails agreed.
@@ -237,7 +242,7 @@ function shell({ title, eyebrow, heading, intro = '', body = '', cta, media = ''
   [data-ogsc].c-k, [data-ogsb].c-k, [data-ogsc] .c-k, [data-ogsb] .c-k { color: #0a0a0a !important; }
   [data-ogsc].bg-d, [data-ogsb].bg-d, [data-ogsc] .bg-d, [data-ogsb] .bg-d { background-color: #0a0a0a !important; }
   [data-ogsc].bg-w, [data-ogsb].bg-w, [data-ogsc] .bg-w, [data-ogsb] .bg-w { background-color: #ffffff !important; }
-  [data-ogsc].br, [data-ogsb].br, [data-ogsc] .br, [data-ogsb] .br { border-color: #2a2a2a !important; }
+  [data-ogsc].br, [data-ogsb].br, [data-ogsc] .br, [data-ogsb] .br { border-color: #6c6c6c !important; }
 </style>
 </head>
 <body class="bg-d" style="margin:0;padding:0;background:#0a0a0a;">
@@ -245,8 +250,14 @@ function shell({ title, eyebrow, heading, intro = '', body = '', cta, media = ''
        background="${SITE_URL}/email-bg.png"
        style="background-color:#0a0a0a;background-image:url('${SITE_URL}/email-bg.png');background-repeat:repeat;margin:0;padding:0;">
   <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="padding:0;background-color:#0a0a0a;">
-    <!--[if mso]><table role="presentation" width="755" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
-    <!-- Fluid, capped at 755 — the width of the Figma's content column, so
+    <!--[if mso]><table role="presentation" width="803" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+    <!-- Fluid, capped at 803: the Figma's 755 content column plus the 24px
+         gutter each side, so on a wide screen the content and its hairlines
+         are exactly 755 across, as the designs draw them. Capping the column
+         itself at 755 made the content 707, because the gutters came out of
+         it. The gutters stay, for phones, where text must not touch the edge.
+
+         The width of the Figma's content column matters so
          the designs can be held against a render at the same measure and
          the lines wrap where they wrap in the file. 600 is the old safe
          default and is what this was; it is narrower than every current
@@ -268,11 +279,16 @@ function shell({ title, eyebrow, heading, intro = '', body = '', cta, media = ''
          heading, which made it invisible; it was still legible only because
          it is also in the subject line. -->
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
-           bgcolor="#0a0a0a" class="bg-d" style="width:100%;max-width:755px;background-color:#0a0a0a;">
+           bgcolor="#0a0a0a" class="bg-d" style="width:100%;max-width:803px;background-color:#0a0a0a;">
 
-      <tr><td align="center" style="padding:40px 24px 44px 24px;">
-        <img src="${SITE_URL}/email-logo.png" width="200" alt="MORBEI" class="c-w"
-             style="display:block;width:200px;max-width:60%;height:auto;border:0;margin:0 auto;color:#ffffff;font-family:${FONT_SANS};font-size:18px;letter-spacing:0.42em;">
+      <!-- The wordmark is 134 wide and 21 from the top in every design. It
+           fills 748 of the PNG's 800 width and starts 45 of 230 down, so the
+           image is 143 wide and sits 13 from the top. logoGap is the space
+           down to the heading, which the designs set differently: welcome
+           and confirmed sit higher than shipped and delivered. -->
+      <tr><td align="center" style="padding:13px 24px ${Number(logoGap)}px 24px;">
+        <img src="${SITE_URL}/email-logo.png" width="143" alt="MORBEI" class="c-w"
+             style="display:block;width:143px;max-width:60%;height:auto;border:0;margin:0 auto;color:#ffffff;font-family:${FONT_SANS};font-size:18px;letter-spacing:0.42em;">
       </td></tr>
 ${isTest ? `
       <tr><td align="center" style="padding:0 24px 24px 24px;">
@@ -319,7 +335,7 @@ ${media ? `
            reliable across mail clients, so it is the colour that 50% white
            resolves to on this ground, and c-m restores it in Gmail's dark
            pass. -->
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-m" style="background-color:#0a0a0a;padding:18px 24px 44px 24px;font-family:${FONT_SANS};font-weight:400;font-size:10px;line-height:26px;letter-spacing:1px;color:#8a8a8a;">
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-m" style="background-color:#0a0a0a;padding:29px 24px 44px 24px;font-family:${FONT_SANS};font-weight:400;font-size:10px;line-height:26px;letter-spacing:1px;color:#8a8a8a;">
         © ${new Date().getFullYear()} MORBEI. ALL RIGHTS RESERVED.${footerNote ? `<br><br>${footerNote}` : ''}
       </td></tr>
 
@@ -331,6 +347,17 @@ ${media ? `
 }
 
 /**
+ * The design's hairline, with the gap above it the caller needs. #6c6c6c is
+ * the colour sampled off the Figma frames; #2a2a2a, which this was, drew
+ * every rule in these emails at about a third of the design's strength.
+ */
+const hairline = (top) => `      <tr><td style="padding:${top}px 24px 0 24px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+          <tr><td class="br" style="border-top:1px solid #6c6c6c;font-size:0;line-height:0;">&nbsp;</td></tr>
+        </table>
+      </td></tr>`;
+
+/**
  * The order summary the designs repeat in all three order emails: the lines
  * with their prices, the totals, and where it is going.
  *
@@ -339,7 +366,7 @@ ${media ? `
  * copies of this markup would drift, and the one that drifted would be the
  * one nobody re-read.
  */
-function orderSummaryBlock({ cartLines, order, addr = {}, user = {} }) {
+function orderSummaryBlock({ cartLines, order, addr = {}, user = {}, shippingTo = true, labelTop = 62 }) {
     const itemsTotal = (cartLines || []).reduce((sum, l) => sum + l.price * l.quantity, 0);
 
     // A total that is not a number must never reach rupees(), because
@@ -372,45 +399,48 @@ function orderSummaryBlock({ cartLines, order, addr = {}, user = {} }) {
     const addressLines = [
         [addr.firstName || user.first_name, addr.lastName || user.last_name].filter(Boolean).join(' '),
         addr.address || addr.address1,
-        [addr.city, addr.state || addr.province, addr.zip].filter(Boolean).join(', '),
+        [addr.city, [addr.state || addr.province, addr.zip].filter(Boolean).join(' ')].filter(Boolean).join(', '),
         addr.country || 'India',
         addr.phone || user.phone,
     ].filter((l) => l && String(l).trim());
 
-    return `${RULE}
-      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:32px 24px 0 24px;font-family:${FONT_SERIF};font-size:12px;letter-spacing:1.44px;color:#ffffff;">
+    // The design's order, measured off the Figma frames: the label sits
+    // ABOVE its hairline, the totals have no rule between SHIPPING and
+    // TOTAL, and the block closes on a hairline the footer sits under. The
+    // delivered design drops SHIPPING TO — the parcel is already there.
+    const totalsRow = (label, value, { size = 10, spacing = 1.2, bottom = 0 } = {}) => `
+          <tr>
+            <td class="c-w" style="font-weight:800;font-size:${size}px;letter-spacing:${spacing}px;color:#ffffff;padding-bottom:${bottom}px;">${label}</td>
+            <td align="right" class="c-w" style="font-weight:800;font-size:${size}px;letter-spacing:${spacing}px;color:#ffffff;padding-bottom:${bottom}px;">${value}</td>
+          </tr>`;
+
+    return `
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:${Number(labelTop)}px 24px 0 24px;font-family:${FONT_SERIF};font-size:12px;letter-spacing:1.44px;color:#ffffff;">
         ORDER SUMMARY
       </td></tr>
-      <tr><td bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:24px 24px 0 24px;">
+${hairline(18)}
+      <tr><td bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:22px 24px 0 24px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
           ${itemRowsHtml(cartLines, { showPrice: true })}
         </table>
-
+      </td></tr>
+${hairline(0)}
+      <tr><td bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:29px 24px 0 24px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-family:${FONT_SANS};">
-          <tr><td colspan="2" class="br" style="border-top:1px solid #2a2a2a;font-size:0;line-height:0;padding-bottom:16px;">&nbsp;</td></tr>
-          <tr>
-            <td class="c-w" style="font-weight:800;font-size:10px;letter-spacing:1.2px;color:#ffffff;padding-bottom:10px;">SUBTOTAL</td>
-            <td align="right" class="c-w" style="font-weight:800;font-size:10px;letter-spacing:1.2px;color:#ffffff;padding-bottom:10px;">${rupees(itemsTotal)}</td>
-          </tr>
-          <tr>
-            <td class="c-w" style="font-weight:800;font-size:10px;letter-spacing:1.2px;color:#ffffff;padding-bottom:16px;">SHIPPING (${methodLabel})</td>
-            <td align="right" class="c-w" style="font-weight:800;font-size:10px;letter-spacing:1.2px;color:#ffffff;padding-bottom:16px;">${shippingPaid > 0 ? rupees(shippingPaid) : 'FREE'}</td>
-          </tr>
-          <tr><td colspan="2" class="br" style="border-top:1px solid #2a2a2a;font-size:0;line-height:0;padding-bottom:16px;">&nbsp;</td></tr>
-          <tr>
-            <td class="c-w" style="font-weight:800;font-size:12px;letter-spacing:1.44px;color:#ffffff;">TOTAL</td>
-            <td align="right" class="c-w" style="font-weight:800;font-size:12px;letter-spacing:1.44px;color:#ffffff;">${rupees(paid)}</td>
-          </tr>
+          ${totalsRow('SUBTOTAL', rupees(itemsTotal), { bottom: 14 })}
+          ${totalsRow(`SHIPPING (${methodLabel})`, shippingPaid > 0 ? rupees(shippingPaid) : 'FREE', { bottom: 32 })}
+          ${totalsRow('TOTAL', rupees(paid), { size: 12, spacing: 1.44 })}
         </table>
       </td></tr>
-${RULE}
-      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:32px 24px 0 24px;font-family:${FONT_SANS};font-weight:800;font-size:12px;letter-spacing:0.7px;color:#ffffff;">
+${shippingTo ? `${hairline(33)}
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:36px 24px 0 24px;font-family:${FONT_SANS};font-weight:800;font-size:12px;letter-spacing:0.7px;color:#ffffff;">
         SHIPPING TO
       </td></tr>
       <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:18px 24px 0 24px;font-family:${FONT_SANS};font-weight:400;font-size:10px;line-height:20px;letter-spacing:0.7px;color:#ffffff;text-transform:uppercase;">
         ${addressLines.map((l) => esc(String(l))).join('<br>')}
-        ${user.email ? `<br><span style="text-transform:lowercase;">${esc(user.email)}</span>` : ''}
-      </td></tr>`;
+        ${user.email ? `<br>${esc(user.email)}` : ''}
+      </td></tr>
+${hairline(58)}` : hairline(85)}`;
 }
 
 /** A labelled block inside the shell's body — "ORDER SUMMARY", "DELIVERY". */
@@ -422,13 +452,6 @@ function section(label, html, topPadding = 40) {
         ${html}
       </td></tr>`;
 }
-
-/** The hairline the page uses between sections. */
-const RULE = `      <tr><td style="padding:40px 24px 0 24px;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-          <tr><td class="br" style="border-top:1px solid #2a2a2a;font-size:0;line-height:0;">&nbsp;</td></tr>
-        </table>
-      </td></tr>`;
 
 export async function sendOrderConfirmation({ order, user, cartLines, shippingAddress, shopifyOrderId }) {
     // Plain rows for the store's copy, which is a worksheet, not a showpiece.
@@ -466,7 +489,8 @@ export async function sendOrderConfirmation({ order, user, cartLines, shippingAd
         // Everything sits in the body because the design puts the link
         // between the dated line and the summary, where the shell's own cta
         // slot (which renders after the body) cannot reach.
-        body: `${deliveryRow(order)}${statusLinkRow()}${orderSummaryBlock({ cartLines, order, addr, user })}`,
+        body: `${deliveryRow(order, 31)}${statusLinkRow(18)}${orderSummaryBlock({ cartLines, order, addr, user, labelTop: 57 })}`,
+        footerTop: 18,
     });
 
     const storeHtml = `
@@ -547,6 +571,8 @@ export async function sendShipmentNotice({ order, user, cartLines, tracking }) {
         html: shell({
             title: `Order ${orderNo} shipped`,
             heading: 'YOUR ORDER HAS BEEN SHIPPED',
+            logoGap: 62,
+            footerTop: 18,
             intro: `<span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
             isTest: Boolean(order.is_test),
             // Tracking first, because on a shipping notice it is the thing
@@ -599,29 +625,29 @@ function feedbackBlock(order) {
     };
 
     return `
-      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:40px 24px 0 24px;font-family:${FONT_SANS};font-size:10px;letter-spacing:0.1em;color:#ffffff;font-style:italic;text-transform:uppercase;">
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:23px 24px 0 24px;font-family:${FONT_SANS};font-size:10px;letter-spacing:0.1em;color:#ffffff;font-style:italic;text-transform:uppercase;">
         TELL US HOW WE DID
       </td></tr>
-      <tr><td bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:14px 24px 0 24px;">
+      <tr><td bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:27px 24px 0 24px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
-               style="border:1px solid #d9d9d9;">
-          <tr><td style="padding:22px 10px;">
+               class="br" style="border:1px solid #6c6c6c;">
+          <tr><td style="padding:16px 10px 31px 10px;">
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
               <tr>${[5, 4, 3, 2, 1].map(face).join('')}</tr>
             </table>
           </td></tr>
-          <tr><td class="br" style="border-top:1px solid #d9d9d9;font-size:0;line-height:0;">&nbsp;</td></tr>
+          <tr><td class="br" style="border-top:1px solid #6c6c6c;font-size:0;line-height:0;">&nbsp;</td></tr>
           <!-- The design gives the comment area the same height as the row
                of faces, two equal halves of the box. An email cannot hold a
                working textarea, so the space is kept and the prompt links
                out to the page that can. -->
-          <tr><td align="center" valign="top" height="100" class="c-w" style="height:100px;padding:20px 16px 0;font-family:${FONT_SANS};font-size:10px;letter-spacing:0.1em;color:#ffffff;text-transform:uppercase;">
+          <tr><td align="center" valign="top" height="95" class="c-w" style="height:95px;padding:15px 16px 0;font-family:${FONT_SANS};font-size:10px;letter-spacing:0.1em;color:#ffffff;text-transform:uppercase;">
             <a href="${SITE_URL}/feedback?t=${encodeURIComponent(token)}" class="c-w"
                style="color:#ffffff;text-decoration:none;">NOT SATISFIED? TELL US WHY.</a>
           </td></tr>
         </table>
       </td></tr>
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:20px 24px 0 24px;">
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:16px 24px 0 24px;">
         <a href="${SITE_URL}/feedback?t=${encodeURIComponent(token)}" class="c-w"
            style="font-family:${FONT_SANS};font-size:10px;letter-spacing:0.1em;color:#ffffff;text-decoration:underline;text-transform:uppercase;">SUBMIT</a>
       </td></tr>`;
@@ -642,6 +668,8 @@ export async function sendDeliveryNotice({ order, user, cartLines, returnWindowD
         html: shell({
             title: `Order ${orderNo} delivered`,
             heading: 'YOUR ORDER HAS BEEN DELIVERED!',
+            logoGap: 64,
+            footerTop: 18,
             intro: `<span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
             isTest: Boolean(order.is_test),
             // Order of the design: ask how it went first, while the parcel
@@ -649,13 +677,13 @@ export async function sendDeliveryNotice({ order, user, cartLines, returnWindowD
             // summary. The rating is the one thing here with a short shelf
             // life, so it goes above the fold.
             body: `${feedbackBlock(order)}
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:40px 24px 0 24px;font-family:${FONT_SANS};font-size:9px;line-height:16px;letter-spacing:0.1em;color:#b3b3b3;font-style:italic;text-transform:uppercase;">
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:66px 24px 0 24px;font-family:${FONT_SANS};font-size:9px;line-height:16px;letter-spacing:0.1em;color:#b3b3b3;font-style:italic;text-transform:uppercase;">
         The return request window for this order is valid for ${Number(returnWindowDays)} days from delivery.
       </td></tr>
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:4px 24px 0 24px;">
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:0 24px 0 24px;line-height:11px;">
         <a href="${SITE_URL}/order-details" style="font-family:${FONT_SANS};font-size:9px;letter-spacing:0.1em;color:#b3b3b3;text-decoration:underline;text-transform:uppercase;">VIEW ORDER</a>
       </td></tr>
-${orderSummaryBlock({ cartLines, order, addr, user })}`,
+${orderSummaryBlock({ cartLines, order, addr, user, shippingTo: false, labelTop: 64 })}`,
         }),
     });
 }
@@ -1100,13 +1128,6 @@ export async function sendFulfillmentFailureAlert({ orderId, razorpayPaymentId, 
  * that fails must never roll back a refund that succeeded.
  */
 
-/** The design's hairline, with the gap above it the caller needs. */
-const hairline = (top) => `      <tr><td style="padding:${top}px 24px 0 24px;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-          <tr><td class="br" style="border-top:1px solid #2a2a2a;font-size:0;line-height:0;">&nbsp;</td></tr>
-        </table>
-      </td></tr>`;
-
 /** The line under the heading: the shipped design's delivery-date slot. */
 const statusRow = (text) => `
       <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w" style="background-color:#0a0a0a;padding:24px 24px 0 24px;font-family:${FONT_SANS};font-weight:300;font-size:15px;letter-spacing:1.5px;color:#ffffff;">
@@ -1267,8 +1288,9 @@ ${hairline(58)}`;
         heading: copy.heading,
         intro: `<span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
         body,
-        // The design closes on a hairline and sets the contact block close
-        // under it.
+        // The shipped design's header height, and its contact block close
+        // under the closing hairline.
+        logoGap: 62,
         footerTop: 18,
     });
 
