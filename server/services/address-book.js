@@ -23,7 +23,7 @@ export const addressBookEnabled = () => process.env.SERVER_ADDRESS_BOOK === 'tru
  */
 export async function forgetCopies() {
     if (addressBookEnabled()) return;
-    await run('UPDATE users SET addresses_imported_at = NULL WHERE addresses_imported_at IS NOT NULL');
+    await run('UPDATE users SET addresses_copied_at = NULL WHERE addresses_copied_at IS NOT NULL');
 }
 
 const MAX_ADDRESSES = 50;
@@ -56,9 +56,9 @@ export function addressProblem(input) {
 /** Profile and addresses, default first, or null when Shopify's have not been copied yet. */
 export async function readAccount(userId) {
     const user = await get(
-        'SELECT email, first_name, last_name, phone, addresses_imported_at FROM users WHERE id = $1', [userId]
+        'SELECT email, first_name, last_name, phone, addresses_copied_at FROM users WHERE id = $1', [userId]
     );
-    if (!user?.addresses_imported_at) return null;
+    if (!user?.addresses_copied_at) return null;
     const rows = await all(
         'SELECT * FROM customer_addresses WHERE user_id = $1 ORDER BY is_default DESC, id DESC', [userId]
     );
@@ -81,7 +81,7 @@ export async function readAccount(userId) {
  */
 const change = (userId, fn) => withTransaction(async (db) => {
     const { rows: [user] } = await db.query(
-        'SELECT addresses_imported_at FROM users WHERE id = $1 FOR UPDATE', [userId]
+        'SELECT addresses_copied_at FROM users WHERE id = $1 FOR UPDATE', [userId]
     );
     const result = await fn(db, user);
     await db.query(
@@ -98,7 +98,7 @@ const INSERT = `INSERT INTO customer_addresses
 
 /** Copy a customer's Shopify addresses, once. `defaultId` names the default among them. */
 export const importAddresses = (userId, addresses, defaultId) => change(userId, async (db, user) => {
-    if (user.addresses_imported_at) return;
+    if (user.addresses_copied_at) return;
     await db.query('DELETE FROM customer_addresses WHERE user_id = $1', [userId]);
     // Shopify lists a repeated address many times and one copy is kept. The
     // default goes last so that it is the copy kept, and has the highest id,
@@ -114,7 +114,7 @@ export const importAddresses = (userId, addresses, defaultId) => change(userId, 
         await db.query('DELETE FROM customer_addresses WHERE user_id = $1 AND match_key = $2', [userId, keyOf(a)]);
         await db.query(INSERT, [userId, ...paramsOf(a)]);
     }
-    await db.query('UPDATE users SET addresses_imported_at = now() WHERE id = $1', [userId]);
+    await db.query('UPDATE users SET addresses_copied_at = now() WHERE id = $1', [userId]);
 });
 
 /** False when the book is full. An address already in it is refreshed, not repeated. */
@@ -172,7 +172,7 @@ export const setDefaultAddress = (userId, id) => change(userId, async (db) => {
  * address too, and it arrives with the copy.
  */
 export async function rememberOrderAddress(order, user, shipping) {
-    if (!addressBookEnabled() || order.guest_session_id || !user.addresses_imported_at) return;
+    if (!addressBookEnabled() || order.guest_session_id || !user.addresses_copied_at) return;
     const address = {
         firstName: shipping.firstName || user.first_name, lastName: shipping.lastName || user.last_name,
         address1: shipping.address, city: shipping.city, province: shipping.state,

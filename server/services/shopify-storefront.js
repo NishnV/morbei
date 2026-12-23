@@ -122,10 +122,14 @@ export async function getCustomerAddresses(customerAccessToken) {
         throw new Error(`Storefront address read failed: ${res.status} ${JSON.stringify(body.errors || '').slice(0, 200)}`);
     }
     const customer = body.data?.customer;
+    // An address id ends in a token that is different every time Shopify
+    // writes it, even twice in one answer. Only the part before it can be
+    // compared.
+    const bareId = (id) => String(id || '').split('?')[0];
     return customer && {
         email: customer.email,
-        addresses: customer.addresses.nodes,
-        defaultId: customer.defaultAddress?.id || null,
+        addresses: customer.addresses.nodes.map((a) => ({ ...a, id: bareId(a.id) })),
+        defaultId: bareId(customer.defaultAddress?.id) || null,
     };
 }
 

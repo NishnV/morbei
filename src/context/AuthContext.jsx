@@ -80,7 +80,14 @@ function dedupeAddresses(addresses, defaultAddress) {
 function normalizeCustomer(customer) {
   if (!customer) return null;
 
-  const addresses = dedupeAddresses(flattenEdges(customer.addresses), customer.defaultAddress);
+  // An address id ends in a token that is different every time Shopify writes
+  // it, so the default is found by the part before it. It is then the list's
+  // own entry, and the page can compare the two by id.
+  const bareId = (addr) => String(addr?.id || '').split('?')[0];
+  const listed = flattenEdges(customer.addresses);
+  const defaultAddress = customer.defaultAddress
+    && (listed.find((a) => bareId(a) === bareId(customer.defaultAddress)) || customer.defaultAddress);
+  const addresses = dedupeAddresses(listed, defaultAddress);
   const orders = flattenEdges(customer.orders).map((order) => ({
     ...order,
     lineItems: flattenEdges(order.lineItems),
@@ -95,7 +102,7 @@ function normalizeCustomer(customer) {
     phone: customer.phone || '',
     acceptsMarketing: customer.acceptsMarketing || false,
     createdAt: customer.createdAt,
-    defaultAddress: customer.defaultAddress || null,
+    defaultAddress: defaultAddress || null,
     addresses,
     orders,
   };

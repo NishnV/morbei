@@ -351,11 +351,13 @@ export async function initDB() {
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_paise BIGINT;
         CREATE INDEX IF NOT EXISTS orders_discount_code ON orders (discount_code) WHERE discount_code IS NOT NULL;
 
-        -- Saved addresses; see services/address-book.js. addresses_imported_at
+        -- Saved addresses; see services/address-book.js. addresses_copied_at
         -- is when a customer's were copied from Shopify, and until then
         -- Shopify's are the ones in use. match_key is what makes two entries
-        -- the same address.
-        ALTER TABLE users ADD COLUMN IF NOT EXISTS addresses_imported_at TIMESTAMPTZ;
+        -- the same address. (The live table also has addresses_imported_at,
+        -- unused: the first copies could mark the wrong address as default,
+        -- and a new column is what makes them be taken again.)
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS addresses_copied_at TIMESTAMPTZ;
         CREATE TABLE IF NOT EXISTS customer_addresses (
             id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
