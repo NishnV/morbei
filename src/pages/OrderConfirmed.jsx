@@ -8,6 +8,7 @@ import '../styles/verify.css';
 import { forgetPendingOrder } from '../lib/pendingOrder';
 import { authAPI } from '../lib/api';
 import { getDeliveryOption, deliveryWindow } from '../data/delivery';
+import { shopifyImage } from '../utils/shopifyImage';
 
 const rs = (n) => `RS. ${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
 
@@ -198,7 +199,7 @@ const OrderConfirmed = () => {
                             {items.map((item, idx) => (
                                 <div key={idx} className="order-confirmed-item">
                                     <img
-                                        src={item.image || '/placeholder.png'}
+                                        src={shopifyImage(item.image || '/placeholder.png', 200)}
                                         alt={item.title}
                                         className="order-item-img"
                                     />
