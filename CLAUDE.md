@@ -52,6 +52,7 @@ Fulfillment is **manual by design**: paid orders email the store with items/size
 ### Backend conventions
 
 - Postgres via `pg` pool in [server/db/pg.js](server/db/pg.js); schema created by `initDB()` on boot. Gotcha: Postgres returns `BIGINT` as a **string** in JS — `Number()` before comparing amounts.
+- Backups: [server/services/backup.js](server/services/backup.js) sends an encrypted copy of every table outside Railway every six hours, once the `BACKUP_` variables are set, and reads it back before calling it good. `/api/health/ready` shows `backup: ok | late | waiting | off`. To restore: [server/scripts/restore-backup.mjs](server/scripts/restore-backup.mjs), into a new empty database only.
 - Error hygiene: log the real error server-side, return a generic message to the client (raw `err.message` leaked internals before).
 - All user-supplied content going into emails must be HTML-escaped (the contact form is unauthenticated).
 - CORS is exact-origin match against `CLIENT_URL`; rate limits via express-rate-limit return JSON, not plain text.

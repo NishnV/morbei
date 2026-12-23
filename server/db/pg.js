@@ -620,5 +620,18 @@ export async function initDB() {
         CREATE UNIQUE INDEX IF NOT EXISTS idx_returns_one_per_item
             ON returns (order_id, variant_id)
             WHERE status <> 'rejected';
+
+        -- One line per copy of the database sent outside Railway.
+        CREATE TABLE IF NOT EXISTS backup_runs (
+            id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            started_at TIMESTAMPTZ NOT NULL,
+            finished_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            ok BOOLEAN NOT NULL,
+            file TEXT,
+            bytes INTEGER,
+            row_count INTEGER,
+            error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_backup_runs_good ON backup_runs (started_at DESC) WHERE ok;
     `);
 }

@@ -26,6 +26,7 @@ import emailsAdminRoutes from './routes/emails-admin.js';
 import productsAdminRoutes from './routes/products-admin.js';
 import catalogueRoutes from './routes/catalogue.js';
 import { startCatalogueSync } from './services/catalogue.js';
+import { startBackups, backupStatus } from './services/backup.js';
 import accountRoutes from './routes/account.js';
 import { forgetCopies } from './services/address-book.js';
 import { adminToken, tokenStatus } from './services/shopify-token.js';
@@ -290,7 +291,7 @@ app.get('/api/health/ready', async (_req, res) => {
     } catch {
       shopify = 'unreachable';
     }
-    const body = { status: shopify === 'ok' ? 'ok' : 'degraded', db: 'ok', shopify, auth: tokenStatus(), welcomeDiscount };
+    const body = { status: shopify === 'ok' ? 'ok' : 'degraded', db: 'ok', shopify, auth: tokenStatus(), welcomeDiscount, backup: await backupStatus() };
     res.status(shopify === 'ok' ? 200 : 503).json(body);
   } catch (err) {
     console.error('Readiness check failed:', err.message);
@@ -326,6 +327,7 @@ initDB()
     // but fulfilment never completed. Runs shortly after boot, then hourly.
     startReconciler();
     startCatalogueSync(); // does nothing unless SERVER_CATALOGUE is on
+    startBackups(); // does nothing until the BACKUP_ variables are set
 
     // A redeploy in the middle of a newsletter send kills the sender; carry
     // on from the delivery log, which knows exactly who is still waiting.
