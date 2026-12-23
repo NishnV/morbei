@@ -32,6 +32,7 @@ Shopify is the **product system** (catalog, inventory, orders of record) and **i
 The frontend talks to **two backends**:
 
 1. **Shopify Storefront API directly** — products, collections, cart, customer auth. Client in [src/lib/shopify.js](src/lib/shopify.js), queries in [src/graphql/](src/graphql/), consumed via hooks in [src/hooks/](src/hooks/). Raw Shopify responses are flattened by [src/utils/normalizeProduct.js](src/utils/normalizeProduct.js) — components only ever see that flat shape.
+   Products, search and the bag go through `shopFetch` in [src/lib/catalogue.js](src/lib/catalogue.js), which answers the same queries in the same shape from our own database when the server allows it (`SERVER_CATALOGUE=true` on Railway) and from Shopify otherwise. Keep both working until Shopify is cancelled. Prices and stock always come from Shopify, because checkout charges Shopify's prices.
 2. **Express backend** via [src/lib/api.js](src/lib/api.js) — payments, orders, wishlist sync, contact, shipping/tracking.
 
 ### Auth bridge

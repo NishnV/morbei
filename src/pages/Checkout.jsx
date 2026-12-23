@@ -10,6 +10,7 @@ import {
 } from '../lib/api';
 import { rememberPendingOrder } from '../lib/pendingOrder';
 import { SHIPPABLE_COUNTRIES, getStatesForCountry } from '../data/countries';
+import { refreshCatalogue } from '../lib/catalogue';
 import { DELIVERY_OPTIONS, getDeliveryOption, deliveryWindow, deliveryDates } from '../data/delivery';
 import './Checkout.css';
 import '../styles/verify.css';
@@ -673,6 +674,9 @@ const Checkout = () => {
                 setPaymentError(err.message || 'SOMETHING WENT WRONG. PLEASE TRY AGAIN.');
             }
             setPaying(false);
+            // The server has just compared this bag with the true prices and
+            // stock, and corrects its copy within a few seconds if it was out.
+            setTimeout(refreshCatalogue, 6000);
         }
     };
 

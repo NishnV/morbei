@@ -96,10 +96,16 @@ const SITE_URL = process.env.PUBLIC_SITE_URL?.trim().replace(/\/$/, '')
         .find((u) => u.startsWith('https://'))
     || PRODUCTION_SITE;
 
-// Shopify's CDN resizes on request. Asking for double the display width keeps
+// Photos are at Shopify or, for products served from our own catalogue, at
+// Cloudinary. Both resize on request, each in its own way. JPEG for our own,
+// because Outlook shows nothing newer.
+const OWN_PHOTO = /^https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/(?=v\d+\/)/;
+
+// Asking for double the display width keeps
 // the thumbnail sharp on the phone screens most of these are opened on.
 function thumb(url, width = 160) {
     if (!url) return '';
+    if (OWN_PHOTO.test(url)) return url.replace(OWN_PHOTO, `$&c_limit,w_${width},f_jpg,q_auto/`);
     return `${url}${url.includes('?') ? '&' : '?'}width=${width}`;
 }
 

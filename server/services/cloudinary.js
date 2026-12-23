@@ -107,3 +107,22 @@ export async function storePhoto(sourceUrl, name) {
     if (!res.ok || !data?.secure_url) throw new Error(`Cloudinary ${res.status}: ${data?.error?.message || 'no answer'}`);
     return { url: data.secure_url, width: data.width, height: data.height };
 }
+
+/** Keep in step with SIZES in src/utils/shopifyImage.js. */
+const SIZES = [200, 400, 600, 800, 1200, 1600, 2000];
+
+/** Ask for a photo in every size the shop shows. True once all of them exist. */
+export async function makeSizes(url) {
+    for (const width of SIZES) {
+        try {
+            const res = await fetch(url.replace('/image/upload/', `/image/upload/c_limit,w_${width},f_webp,q_auto/`), {
+                signal: AbortSignal.timeout(30000),
+            });
+            await res.arrayBuffer();
+            if (!res.ok) return false;
+        } catch {
+            return false;
+        }
+    }
+    return true;
+}

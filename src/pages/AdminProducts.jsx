@@ -227,8 +227,12 @@ const Editor = ({ token, product, collections, onDone, onCancel }) => {
                                             </select>
                                         )}</td>
                                     )}
-                                    <td><input className="ret-note" type="number" min="1" step="0.01" required value={v.price} aria-label={`Price of ${v.size}`} onChange={(e) => setVariant(i, { price: e.target.value })} /></td>
-                                    <td><input className="ret-note" type="number" min="1" step="0.01" value={v.compareAt ?? ''} aria-label={`Old price of ${v.size}`} onChange={(e) => setVariant(i, { compareAt: e.target.value })} /></td>
+                                    <td>{v.fromShopify ? v.price : (
+                                        <input className="ret-note" type="number" min="1" step="0.01" required value={v.price} aria-label={`Price of ${v.size}`} onChange={(e) => setVariant(i, { price: e.target.value })} />
+                                    )}</td>
+                                    <td>{v.fromShopify ? (v.compareAt ?? '—') : (
+                                        <input className="ret-note" type="number" min="1" step="0.01" value={v.compareAt ?? ''} aria-label={`Old price of ${v.size}`} onChange={(e) => setVariant(i, { compareAt: e.target.value })} />
+                                    )}</td>
                                     <td>{v.fromShopify ? v.stock : (
                                         <input className="ret-note" type="number" min="0" step="1" value={v.stock} aria-label={`Stock of ${v.size}`} onChange={(e) => setVariant(i, { stock: e.target.value })} />
                                     )}</td>
@@ -240,15 +244,15 @@ const Editor = ({ token, product, collections, onDone, onCancel }) => {
                 </div>
                 <div className="nl-chosen-actions prod-size-actions">
                     <button type="button" className="ret-btn ret-btn--ghost" onClick={addSize}>ADD SIZE</button>
-                    {form.variants.length > 1 && (
+                    {form.variants.filter((v) => !v.fromShopify).length > 1 && (
                         <button type="button" className="ret-btn ret-btn--ghost" onClick={() => patch((f) => ({
-                            variants: f.variants.map((v) => ({ ...v, price: f.variants[0].price, compareAt: f.variants[0].compareAt })),
+                            variants: f.variants.map((v) => (v.fromShopify ? v : { ...v, price: f.variants[0].price, compareAt: f.variants[0].compareAt })),
                         }))}>USE THE FIRST PRICE FOR ALL</button>
                     )}
                 </div>
                 <p className="nl-hint">
                     An old price shows crossed out next to the price.
-                    {form.variants.some((v) => v.fromShopify) && ' Stock comes from Shopify until the switch, because that is where it is still being sold.'}
+                    {form.variants.some((v) => v.fromShopify) && ' Change prices and stock in Shopify for now: that is what checkout charges and counts. They are copied from there.'}
                 </p>
 
                 <h2 className="dash-subtitle">GOOGLE</h2>
@@ -301,7 +305,7 @@ const AdminProducts = ({ token }) => {
 
     // The photos follow a copy in the background. Not while a product is
     // open: a fresh list would be fine, but there is nothing to show it on.
-    const copying = Boolean(data?.photos.running) && !openId;
+    const copying = Boolean(data?.photos.running || data?.photos.making) && !openId;
     useEffect(() => {
         if (!copying) return undefined;
         const timer = setInterval(load, 3000);
@@ -359,8 +363,9 @@ const AdminProducts = ({ token }) => {
     return (
         <>
             <p className="dash-note prod-warning">
-                NOT LIVE YET. Customers still see the products in Shopify, so keep changing prices, stock and
-                photos there. Changes made here are saved, but nobody sees them until the shop is switched over.
+                {data?.serving
+                    ? 'LIVE. Customers see the products on this page. Change names, photos and text here. Change prices and stock in Shopify: they are copied here every few minutes. New products and new sizes still have to be added in Shopify: checkout cannot sell them otherwise yet.'
+                    : 'NOT LIVE YET. Customers still see the products in Shopify, so keep changing prices, stock and photos there. Changes made here are saved, but nobody sees them until the shop is switched over.'}
             </p>
             {error && <p className="dash-error" role="alert">{error}</p>}
             {note && <p className="nl-ok" role="status">{note}</p>}
@@ -383,7 +388,11 @@ const AdminProducts = ({ token }) => {
                                 : 'Photo storage (Cloudinary) is not set up on the server.'}
                         </p>
                     )}
-                    {!photos.running && photos.left === 0 && data.products.length > 0 && <p className="nl-ok">EVERY PHOTO IS IN OUR OWN STORAGE.</p>}
+                    {!photos.running && photos.left === 0 && data.products.length > 0 && (photos.sizing > 0 ? (
+                        <p className="nl-ok" role="status">
+                            {photos.making ? 'PREPARING' : 'NOT READY YET:'} THE SIZES OF {many(photos.sizing, 'PHOTO')}. Customers get Shopify&apos;s copy of a photo until ours is ready.
+                        </p>
+                    ) : <p className="nl-ok">EVERY PHOTO IS IN OUR OWN STORAGE, READY IN EVERY SIZE.</p>)}
 
                     <h2 className="dash-subtitle">{many(data.products.length, 'PRODUCT')}</h2>
                     {data.products.map((p) => {

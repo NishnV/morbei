@@ -39,7 +39,7 @@ export async function uploadProductPhoto(file, token) {
 /** A small version for the dashboard, from wherever the photo is now. */
 export function thumb(url, width = 200) {
     if (!url) return '';
-    if (url.includes('res.cloudinary.com')) return url.replace('/image/upload/', `/image/upload/c_limit,w_${width},f_auto,q_auto/`);
+    if (url.includes('res.cloudinary.com')) return url.replace('/image/upload/', `/image/upload/c_limit,w_${width},f_webp,q_auto/`);
     if (url.includes('cdn.shopify.com')) return `${url}${url.includes('?') ? '&' : '?'}width=${width}`;
     return url;
 }

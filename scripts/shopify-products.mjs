@@ -1,5 +1,6 @@
 /**
- * Fetch the product catalog from the Shopify Storefront API at build time.
+ * Fetch the product catalog at build time: from our own server once it serves
+ * the shop (SERVER_CATALOGUE), otherwise from the Shopify Storefront API.
  * Shared by the sitemap generator (prebuild) and the OG prerenderer (postbuild).
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -38,7 +39,35 @@ const PRODUCTS_QUERY = `
   }
 `;
 
+/** Our own products in the shape of the query above, or null while the shop still reads Shopify. */
+async function fetchOwnProducts() {
+    const api = process.env.VITE_API_URL;
+    if (!api) return null;
+    try {
+        const res = await fetch(`${api}/catalogue`, { signal: AbortSignal.timeout(8000) });
+        if (!res.ok) return null;
+        const { products } = await res.json();
+        return products.map((p) => ({
+            handle: p.handle,
+            title: p.title,
+            description: p.description,
+            availableForSale: p.variants.some((v) => v.available),
+            seo: p.seo,
+            // A link preview needs one modest JPEG, not the original.
+            featuredImage: p.images[0]
+                ? { url: p.images[0].url.replace(/(res\.cloudinary\.com\/[^/]+\/image\/upload\/)/, '$1c_limit,w_1200,f_jpg,q_auto/') }
+                : null,
+            priceRange: { minVariantPrice: { amount: Math.min(...p.variants.map((v) => v.price)).toFixed(1), currencyCode: 'INR' } },
+        }));
+    } catch {
+        return null;
+    }
+}
+
 export async function fetchAllProducts() {
+    const own = await fetchOwnProducts();
+    if (own) return own;
+
     const domain = process.env.VITE_SHOPIFY_STORE_DOMAIN;
     const token = process.env.VITE_SHOPIFY_STOREFRONT_TOKEN;
     const version = process.env.VITE_SHOPIFY_API_VERSION || '2026-04';

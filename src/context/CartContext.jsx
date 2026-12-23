@@ -4,13 +4,15 @@
  * Provides cart state and actions to all components via React Context.
  * Cart ID is persisted in localStorage so it survives page reloads.
  *
- * All mutations go through the Shopify Storefront API.
- * The local state is always derived from the API response.
+ * Every change goes through shopFetch, which keeps the bag either in this
+ * browser or in Shopify (see lib/catalogue) and answers the same either way.
+ * The local state is always derived from that answer.
  */
 
 import React, { createContext, useState, useEffect, useCallback, useRef } from 'react';
 import { useCustomer } from '../hooks/useCustomer';
-import { shopifyFetch, handleUserErrors } from '../lib/shopify';
+import { handleUserErrors } from '../lib/shopify';
+import { shopFetch, forgetBag, onCatalogue } from '../lib/catalogue';
 import {
   CART_CREATE_MUTATION,
   CART_LINES_ADD_MUTATION,
@@ -90,7 +92,7 @@ export function CartProvider({ children }) {
       }
 
       try {
-        const data = await shopifyFetch({
+        const data = await shopFetch({
           query: CART_QUERY,
           variables: { cartId: storedId },
         });
@@ -123,12 +125,23 @@ export function CartProvider({ children }) {
     };
   }, [updateCart]);
 
+  // Newer prices have arrived, so show the bag at them. Checkout refuses a
+  // total that has moved and sends the shopper back here to look.
+  useEffect(() => onCatalogue(async () => {
+    const id = cartIdRef.current;
+    if (!id || !cartLoadedRef.current) return;
+    try {
+      const data = await shopFetch({ query: CART_QUERY, variables: { cartId: id } });
+      if (data.cart && cartIdRef.current === id) updateCart(data.cart);
+    } catch { /* what is on screen stays */ }
+  }), [updateCart]);
+
   /**
    * Create a new cart (lazy — created on first add-to-cart if no cart exists).
    */
   const createCart = useCallback(
     async (lines = []) => {
-      const data = await shopifyFetch({
+      const data = await shopFetch({
         query: CART_CREATE_MUTATION,
         variables: { input: { lines } },
       });
@@ -159,7 +172,7 @@ export function CartProvider({ children }) {
           return;
         }
 
-        const data = await shopifyFetch({
+        const data = await shopFetch({
           query: CART_LINES_ADD_MUTATION,
           variables: {
             cartId: cartIdRef.current,
@@ -209,7 +222,7 @@ export function CartProvider({ children }) {
           return removeFromCart(lineId);
         }
 
-        const data = await shopifyFetch({
+        const data = await shopFetch({
           query: CART_LINES_UPDATE_MUTATION,
           variables: {
             cartId: cartIdRef.current,
@@ -239,7 +252,7 @@ export function CartProvider({ children }) {
       try {
         setError(null);
 
-        const data = await shopifyFetch({
+        const data = await shopFetch({
           query: CART_LINES_REMOVE_MUTATION,
           variables: {
             cartId: cartIdRef.current,
@@ -275,7 +288,7 @@ export function CartProvider({ children }) {
           .map((dc) => dc.code);
         const allCodes = [...new Set([...existingCodes, code])];
 
-        const data = await shopifyFetch({
+        const data = await shopFetch({
           query: CART_DISCOUNT_CODES_UPDATE_MUTATION,
           variables: {
             cartId: cartIdRef.current,
@@ -302,7 +315,7 @@ export function CartProvider({ children }) {
     try {
       setError(null);
 
-      const data = await shopifyFetch({
+      const data = await shopFetch({
         query: CART_DISCOUNT_CODES_UPDATE_MUTATION,
         variables: {
           cartId: cartIdRef.current,
@@ -324,6 +337,7 @@ export function CartProvider({ children }) {
    */
   const clearCart = useCallback(() => {
     localStorage.removeItem(CART_ID_KEY);
+    forgetBag();
     cartIdRef.current = null;
     setCart(null);
   }, []);

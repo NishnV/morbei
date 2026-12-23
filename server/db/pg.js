@@ -429,6 +429,11 @@ export async function initDB() {
             position INTEGER NOT NULL DEFAULT 0,
             UNIQUE (product_id, shopify_id)
         );
+        -- What Shopify's version said last time, so a repeat copy that finds
+        -- nothing new leaves the row, and anyone editing it, alone.
+        ALTER TABLE products ADD COLUMN IF NOT EXISTS source_hash TEXT;
+        -- Whether every size the shop shows has been made in advance.
+        ALTER TABLE product_images ADD COLUMN IF NOT EXISTS sizes_made BOOLEAN NOT NULL DEFAULT false;
         CREATE TABLE IF NOT EXISTS collections (
             id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
             shopify_id TEXT UNIQUE,

@@ -62,7 +62,7 @@ function buildXml(products) {
 let products = [];
 try {
     products = await fetchAllProducts();
-    console.log(`sitemap: fetched ${products.length} products from Shopify`);
+    console.log(`sitemap: fetched ${products.length} products`);
 } catch (err) {
     console.warn(`sitemap: could not fetch products (${err.message}) — writing static routes only`);
 }

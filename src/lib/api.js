@@ -1,4 +1,4 @@
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4000/api';
+export const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4000/api';
 
 const BACKEND_TOKEN_KEY = 'morbei_token';
 const SHOPIFY_TOKEN_KEY = 'morbei_customer_token';

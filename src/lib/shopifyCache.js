@@ -15,7 +15,7 @@
  * change monthly; prices and stock must not survive a page load.
  */
 
-import { shopifyFetch } from './shopify';
+import { shopFetch } from './catalogue';
 
 /** Per-kind freshness. Stale entries still render instantly, then revalidate. */
 export const TTL = {
@@ -75,7 +75,7 @@ export function runQuery({ key, query, variables, transform }) {
     const pending = inFlight.get(key);
     if (pending) return pending;
 
-    const promise = shopifyFetch({ query, variables })
+    const promise = shopFetch({ query, variables })
         .then((raw) => {
             const data = transform ? transform(raw) : raw;
             put(key, data);

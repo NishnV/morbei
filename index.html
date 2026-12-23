@@ -41,7 +41,9 @@
       request. Opening the DNS + TLS connections up front takes that handshake
       (100-300ms on mobile) off the critical path.
     -->
+    <link rel="preconnect" href="%VITE_API_URL%" crossorigin />
     <link rel="preconnect" href="https://cdn.shopify.com" crossorigin />
+    <link rel="dns-prefetch" href="https://res.cloudinary.com" />
     <link rel="preconnect" href="https://%VITE_SHOPIFY_STORE_DOMAIN%" crossorigin />
     <link rel="dns-prefetch" href="https://cdn.shopify.com" />
 

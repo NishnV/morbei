@@ -24,6 +24,8 @@ import discountsAdminRoutes from './routes/discounts-admin.js';
 import passwordsAdminRoutes from './routes/passwords-admin.js';
 import emailsAdminRoutes from './routes/emails-admin.js';
 import productsAdminRoutes from './routes/products-admin.js';
+import catalogueRoutes from './routes/catalogue.js';
+import { startCatalogueSync } from './services/catalogue.js';
 import accountRoutes from './routes/account.js';
 import { forgetCopies } from './services/address-book.js';
 import { adminToken, tokenStatus } from './services/shopify-token.js';
@@ -90,6 +92,10 @@ app.set('trust proxy', 1);
 app.use(helmet());
 // Order list responses carry full item JSON per order and were going out uncompressed.
 app.use(compression());
+
+// Ahead of CORS and the limits below: open to anyone, like the shop itself,
+// and answered from memory.
+app.use('/api/catalogue', catalogueRoutes);
 
 const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
   .split(',')
@@ -319,6 +325,7 @@ initDB()
     // Safety net below the webhook: recovers orders where money was captured
     // but fulfilment never completed. Runs shortly after boot, then hourly.
     startReconciler();
+    startCatalogueSync(); // does nothing unless SERVER_CATALOGUE is on
 
     // A redeploy in the middle of a newsletter send kills the sender; carry
     // on from the delivery log, which knows exactly who is still waiting.

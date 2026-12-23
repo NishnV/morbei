@@ -6,10 +6,14 @@ import { installChunkErrorHandler } from './lib/chunkReload.js'
 import { installClarity } from './lib/clarity.js'
 import { installMetaPixel } from './lib/metaPixel.js'
 import { hasAnalyticsConsent, onConsentChange } from './lib/consent.js'
+import { warmCatalogue } from './lib/catalogue.js'
 
 // Before render: a deploy that lands while someone has the site open leaves
 // their tab asking for chunk filenames that no longer exist.
 installChunkErrorHandler()
+
+// Before render too, so the products are on their way while the page is drawn.
+warmCatalogue()
 
 // Third-party analytics, and nothing else here, waits for a decision.
 // Clarity records sessions — including what is typed into form fields — and

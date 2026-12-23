@@ -890,9 +890,11 @@ export async function readCatalogue() {
         after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
     } while (after);
 
+    // MANUAL is the order the shop has always asked for, and it is not the
+    // same as a collection's own default, which may be by best selling.
     const data = await adminGraphql(`{ collections(first: 25) {
         pageInfo { hasNextPage }
-        nodes { id handle title descriptionHtml products(first: 250) { pageInfo { hasNextPage } nodes { id } } }
+        nodes { id handle title descriptionHtml products(first: 250, sortKey: MANUAL) { pageInfo { hasNextPage } nodes { id } } }
     } }`);
     const collections = whole(data.collections, 'collections').map((c) => ({
         ...c, productIds: whole(c.products, `products in ${c.title}`).map((p) => p.id),

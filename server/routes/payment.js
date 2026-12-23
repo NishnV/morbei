@@ -7,6 +7,7 @@ import { fulfillPaidOrder } from '../services/fulfillment.js';
 import { SHIPPING_COST_RUPEES, itemsPaiseOf } from '../services/order-money.js';
 import { checkCode, labelOf } from '../services/discount.js';
 import { notifySlackError } from '../services/slack.js';
+import { noticeLive } from '../services/catalogue.js';
 import { get, run, withTransaction } from '../db/pg.js';
 
 const router = Router();
@@ -202,6 +203,8 @@ router.post('/create-order', authenticate, async (req, res) => {
                 },
             };
         }));
+
+        noticeLive(checked.map((c) => ({ variantId: c.priced.variantId, price: c.priced.price, stock: c.remaining })));
 
         // Report every unavailable line at once — drip-feeding them one refresh
         // at a time is how you lose a customer who has already filled in an address.
