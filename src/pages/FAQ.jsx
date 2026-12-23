@@ -1,22 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { DELIVERY_OPTIONS } from '../data/delivery';
+import { DELIVERY_OPTIONS, deliveryWindow } from '../data/delivery';
 import './SupportPage.css';
 
 /**
  * FAQ.
  *
- * Answers are the brand's own approved wording, used verbatim. One still
- * disagrees with src/data/delivery.js: shipping time here is 3-5 / 4-8 / 5-10
- * business days by region, as on the Shipping policy page, while checkout
- * offers STANDARD as 7-14 business days and PRIORITY as 3-5.
+ * Answers are the brand's own approved wording, except delivery times and
+ * prices, which are read from src/data/delivery.js so they match checkout.
  */
 
 const FAQS = [
     {
         question: 'HOW LONG DOES SHIPPING TAKE?',
-        answer: 'Shipping typically takes 3\u20135 business days for metro cities, 4\u20138 business '
-            + 'days for other cities and towns, and 5\u201310 business days for remote or rural '
-            + 'areas. Delivery times are estimates and may vary due to courier operations, '
+        answer: `Standard delivery takes ${deliveryWindow(DELIVERY_OPTIONS.standard)} from the day you order, `
+            + `and Priority takes ${deliveryWindow(DELIVERY_OPTIONS.priority)}. `
+            + 'Delivery times are estimates and may vary due to courier operations, '
             + 'weather, public holidays, or unforeseen circumstances.',
     },
     {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { DELIVERY_OPTIONS } from '../data/delivery';
+import { DELIVERY_OPTIONS, deliveryWindow } from '../data/delivery';
 import './Shipping.css';
 
 const Shipping = () => {
@@ -32,12 +32,11 @@ const Shipping = () => {
             <section className="sp-section">
                 <h2 className="sp-section-title">How long does shipping take?</h2>
                 <p className="sp-body">
-                    Delivery times vary depending on your shipping destination.
+                    Delivery times are counted from the day you place your order.
                 </p>
                 <p className="sp-body">Within India</p>
-                <p className="sp-body">– Metro Cities: Approximately 3–5 business days</p>
-                <p className="sp-body">– Other Cities &amp; Towns: Approximately 4–8 business days</p>
-                <p className="sp-body">– Remote or Rural Locations: Approximately 5–10 business days</p>
+                <p className="sp-body">– Standard: {deliveryWindow(DELIVERY_OPTIONS.standard)}</p>
+                <p className="sp-body">– Priority: {deliveryWindow(DELIVERY_OPTIONS.priority)}</p>
                 <p className="sp-body">
                     These delivery timelines are estimates only and are not guaranteed. Actual
                     delivery may vary depending on courier operations, weather conditions,
