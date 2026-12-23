@@ -347,6 +347,11 @@ export const adminAPI = {
         test: (token, to) => adminFetch('/passwords/test', token, { method: 'POST', body: JSON.stringify({ to }) }),
         send: (token, expected) => adminFetch('/passwords/send', token, { method: 'POST', body: JSON.stringify({ expected }) }),
     },
+    emails: {
+        list: (token) => adminFetch('/emails', token),
+        preview: (token, id) => adminFetch(`/emails/${id}`, token),
+        test: (token, id, to) => adminFetch(`/emails/${id}/test`, token, { method: 'POST', body: JSON.stringify({ to }) }),
+    },
     // The newsletter composer. Drafts save as they are typed; a send needs
     // a test of the exact content first, and the subscriber count it was
     // shown, which the server re-checks.

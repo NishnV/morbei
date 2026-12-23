@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import nodemailer from 'nodemailer';
 
 /**
@@ -63,6 +64,19 @@ const transporter = usingResend ? null : nodemailer.createTransport({
 
 const SEND_TIMEOUT_MS = 15000;
 
+const capturing = new AsyncLocalStorage();
+
+/**
+ * Run `fn` and return the messages it would have sent, sending none of them.
+ * For the dashboard's email tester. It holds only for `fn` and what `fn`
+ * awaits, so a customer's email going out at the same moment is unaffected.
+ */
+export async function captureMail(fn) {
+    const messages = [];
+    await capturing.run(messages, fn);
+    return messages;
+}
+
 /**
  * Send one message. Takes nodemailer's option names whichever transport is in
  * use, so the templates never have to know which one that is.
@@ -71,6 +85,11 @@ const SEND_TIMEOUT_MS = 15000;
  * rejected send as non-fatal and logs or alerts on it.
  */
 export async function deliver({ from, to, replyTo, subject, html, headers }) {
+    const captured = capturing.getStore();
+    if (captured) {
+        captured.push({ from, to, replyTo, subject, html, headers });
+        return null;
+    }
     if (!usingResend) {
         return transporter.sendMail({ from, to, replyTo, subject, html, ...(headers ? { headers } : {}) });
     }

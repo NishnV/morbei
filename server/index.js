@@ -22,6 +22,7 @@ import { startReconciler } from './services/reconcile.js';
 import { welcomeOffer } from './services/discount.js';
 import discountsAdminRoutes from './routes/discounts-admin.js';
 import passwordsAdminRoutes from './routes/passwords-admin.js';
+import emailsAdminRoutes from './routes/emails-admin.js';
 import { adminToken, tokenStatus } from './services/shopify-token.js';
 import { SHOPIFY_API_VERSION } from './services/shopify-version.js';
 import { verifyMail, mailTarget } from './services/mailer.js';
@@ -241,6 +242,7 @@ app.use('/api/dashboard', rateLimit({
 app.use('/api/dashboard/newsletter', newsletterAdminRoutes);
 app.use('/api/dashboard/discounts', discountsAdminRoutes);
 app.use('/api/dashboard/passwords', passwordsAdminRoutes);
+app.use('/api/dashboard/emails', emailsAdminRoutes);
 app.use('/api/dashboard', adminRoutes);
 app.use('/api/newsletter', rateLimit({ windowMs: 15 * 60 * 1000, max: 600, standardHeaders: true, legacyHeaders: false, message: limitMsg }));
 app.use('/api/newsletter', newsletterRoutes);
