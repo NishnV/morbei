@@ -277,6 +277,20 @@ export const authAPI = {
     },
 };
 
+// The signed-in customer's details and saved addresses. Every call answers
+// with the whole account. 503 with `disabled` means Shopify's address book is
+// still the one in use; 428 means it has not been copied over yet.
+export const accountAPI = {
+    get: () => apiFetch('/account'),
+    importAddresses: (customerAccessToken) =>
+        apiFetch('/account/import', { method: 'POST', body: JSON.stringify({ customerAccessToken }) }),
+    addAddress: (address) => apiFetch('/account/addresses', { method: 'POST', body: JSON.stringify(address) }),
+    updateAddress: (id, address) =>
+        apiFetch(`/account/addresses/${id}`, { method: 'PUT', body: JSON.stringify(address) }),
+    deleteAddress: (id) => apiFetch(`/account/addresses/${id}`, { method: 'DELETE' }),
+    setDefaultAddress: (id) => apiFetch(`/account/addresses/${id}/default`, { method: 'POST' }),
+};
+
 // Payment
 export const paymentAPI = {
     createOrder: (body) => apiFetch('/payment/create-order', { method: 'POST', body: JSON.stringify(body) }),

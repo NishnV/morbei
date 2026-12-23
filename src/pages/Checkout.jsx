@@ -30,7 +30,7 @@ const EMPTY_FORM = {
     country: 'India', state: '', address: '', city: '', zip: '',
 };
 
-/** Prefill from the customer's Shopify profile and saved address. */
+/** Prefill from the customer's profile and saved address, their default first. */
 function formFromCustomer(customer) {
     const addr = customer?.addresses?.[0] || customer?.defaultAddress;
     return {
@@ -40,7 +40,9 @@ function formFromCustomer(customer) {
         email: customer?.email || '',
         country: addr?.country || 'India',
         state: addr?.province || '',
-        address: addr?.address1 || '',
+        // One line here where a saved address has two: the flat number is
+        // usually in the second.
+        address: [addr?.address1, addr?.address2].filter(Boolean).join(', '),
         city: addr?.city || '',
         zip: addr?.zip || '',
     };

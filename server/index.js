@@ -23,6 +23,8 @@ import { welcomeOffer } from './services/discount.js';
 import discountsAdminRoutes from './routes/discounts-admin.js';
 import passwordsAdminRoutes from './routes/passwords-admin.js';
 import emailsAdminRoutes from './routes/emails-admin.js';
+import accountRoutes from './routes/account.js';
+import { forgetCopies } from './services/address-book.js';
 import { adminToken, tokenStatus } from './services/shopify-token.js';
 import { SHOPIFY_API_VERSION } from './services/shopify-version.js';
 import { verifyMail, mailTarget } from './services/mailer.js';
@@ -211,6 +213,7 @@ app.use('/api/orders/lookup', rateLimit({ windowMs: 15 * 60 * 1000, max: 30, sta
 
 // Routes
 app.use('/api/auth', authRoutes);
+app.use('/api/account', accountRoutes);
 app.use('/api/payment', paymentRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/shipping', shippingRoutes);
@@ -299,6 +302,7 @@ app.use((err, _req, res, _next) => {
 
 // Ensure tables exist before accepting traffic
 initDB()
+  .then(forgetCopies)
   .then(() => {
     const server = app.listen(PORT, () => console.log(`MORBEI server running on port ${PORT}`));
 

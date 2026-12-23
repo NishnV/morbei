@@ -351,6 +351,31 @@ export async function initDB() {
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_paise BIGINT;
         CREATE INDEX IF NOT EXISTS orders_discount_code ON orders (discount_code) WHERE discount_code IS NOT NULL;
 
+        -- Saved addresses; see services/address-book.js. addresses_imported_at
+        -- is when a customer's were copied from Shopify, and until then
+        -- Shopify's are the ones in use. match_key is what makes two entries
+        -- the same address.
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS addresses_imported_at TIMESTAMPTZ;
+        CREATE TABLE IF NOT EXISTS customer_addresses (
+            id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            first_name TEXT NOT NULL DEFAULT '',
+            last_name TEXT NOT NULL DEFAULT '',
+            address1 TEXT NOT NULL,
+            address2 TEXT NOT NULL DEFAULT '',
+            city TEXT NOT NULL DEFAULT '',
+            province TEXT NOT NULL DEFAULT '',
+            zip TEXT NOT NULL DEFAULT '',
+            country TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            match_key TEXT NOT NULL,
+            is_default BOOLEAN NOT NULL DEFAULT false,
+            created_at TIMESTAMPTZ DEFAULT now(),
+            UNIQUE (user_id, match_key)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS customer_addresses_one_default
+            ON customer_addresses (user_id) WHERE is_default;
+
         -- Our own discount codes; see services/discount.js. value is a
         -- percentage, or paise when kind is 'amount'.
         CREATE TABLE IF NOT EXISTS discount_codes (

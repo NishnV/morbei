@@ -256,6 +256,19 @@ const Profile = () => {
         }
     };
 
+    // Set default and delete, which have no form to show a failure in.
+    const changeSaved = async (action, id) => {
+        setAddrLoading(true);
+        setAddrMessage('');
+        try {
+            await action(id);
+        } catch (err) {
+            setAddrMessage(err.message || 'Failed to change address.');
+        } finally {
+            setAddrLoading(false);
+        }
+    };
+
     // If customer is logged in, show profile
     if (customer) {
         const addresses = customer.addresses || [];
@@ -371,6 +384,8 @@ const Profile = () => {
                                     </form>
                                 )}
 
+                                {editingAddr === null && addrMessage && <p className="profile-addr-error" role="alert">{addrMessage}</p>}
+
                                 {addresses.map(addr => (
                                     <div key={addr.id} className="profile-address-card">
                                         {addr.id === customer.defaultAddress?.id && (
@@ -383,10 +398,10 @@ const Profile = () => {
                                         {addr.phone && <p className="profile-account-text">{addr.phone}</p>}
                                         <div className="profile-address-actions">
                                             {addr.id !== customer.defaultAddress?.id && (
-                                                <button onClick={() => setDefaultAddress(addr.id)} className="profile-section-link">SET DEFAULT</button>
+                                                <button disabled={addrLoading} onClick={() => changeSaved(setDefaultAddress, addr.id)} className="profile-section-link">SET DEFAULT</button>
                                             )}
                                             <button onClick={() => openEditAddr(addr)} className="profile-section-link">EDIT</button>
-                                            <button onClick={() => deleteAddress(addr.id)} className="profile-section-link">DELETE</button>
+                                            <button disabled={addrLoading} onClick={() => changeSaved(deleteAddress, addr.id)} className="profile-section-link">DELETE</button>
                                         </div>
                                     </div>
                                 ))}

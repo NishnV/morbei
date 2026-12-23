@@ -3,6 +3,7 @@ import { sendOrderConfirmation, sendFulfillmentFailureAlert } from './email.js';
 import { notifySlackError, notifySlackOrder } from './slack.js';
 import { get, run } from '../db/pg.js';
 import { orderMoney, SHIPPING_COST_RUPEES } from './order-money.js';
+import { rememberOrderAddress } from './address-book.js';
 
 /**
  * The new order, asked for up to three times. Its number is on every email
@@ -168,6 +169,9 @@ export async function fulfillPaidOrder(order, razorpayPaymentId) {
             address: [shippingAddress.address, shippingAddress.city, shippingAddress.state, shippingAddress.zip]
                 .filter(Boolean).join(', '),
         }).catch((err) => console.error('Slack order notification failed:', err.message));
+        // A convenience for next time, so it can never hold up this order.
+        rememberOrderAddress(order, user, shippingAddress)
+            .catch((err) => console.error('Could not save the order address:', err.message));
         sendOrderConfirmation({
             order: updatedOrder,
             user,

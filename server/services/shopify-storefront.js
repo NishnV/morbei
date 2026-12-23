@@ -95,6 +95,41 @@ export async function getCustomerByToken(customerAccessToken) {
 }
 
 /**
+ * A customer's saved addresses, read with their own access token. Null when
+ * the token is no longer good.
+ */
+export async function getCustomerAddresses(customerAccessToken) {
+    const res = await fetch(`https://${SHOPIFY_DOMAIN}/api/${SHOPIFY_API_VERSION}/graphql.json`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-Shopify-Storefront-Access-Token': STOREFRONT_TOKEN,
+        },
+        body: JSON.stringify({
+            query: `query($token: String!) { customer(customerAccessToken: $token) {
+                email
+                defaultAddress { id }
+                addresses(first: 100) { nodes {
+                    id firstName lastName address1 address2 city province zip country phone
+                } }
+            } }`,
+            variables: { token: customerAccessToken },
+        }),
+        signal: AbortSignal.timeout(15000),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || body.errors?.length) {
+        throw new Error(`Storefront address read failed: ${res.status} ${JSON.stringify(body.errors || '').slice(0, 200)}`);
+    }
+    const customer = body.data?.customer;
+    return customer && {
+        email: customer.email,
+        addresses: customer.addresses.nodes,
+        defaultId: customer.defaultAddress?.id || null,
+    };
+}
+
+/**
  * Create a customer the old way, as a fallback only.
  *
  * Accounts are made through the Admin API so Shopify's own welcome email can

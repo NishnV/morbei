@@ -9,7 +9,7 @@
 
 import React, { createContext, useState, useEffect, useCallback, useRef } from 'react';
 import { shopifyFetch } from '../lib/shopify';
-import { authAPI, setToken as setBackendToken, clearToken as clearBackendToken, backendSession } from '../lib/api';
+import { authAPI, accountAPI, setToken as setBackendToken, clearToken as clearBackendToken, backendSession } from '../lib/api';
 import {
   CUSTOMER_ACCESS_TOKEN_CREATE_MUTATION,
   CUSTOMER_ACCESS_TOKEN_DELETE_MUTATION,
@@ -24,6 +24,7 @@ import {
   CUSTOMER_DEFAULT_ADDRESS_UPDATE_MUTATION,
 } from '../graphql/customer';
 import { flattenEdges } from '../utils/normalizeProduct';
+import { addressKey, readAddressBook, bookBelongingTo, withBook } from '../lib/addressBook';
 
 export const AuthContext = createContext(null);
 
@@ -67,9 +68,7 @@ const RENEW_BEFORE_EXPIRY_MS = 3 * 24 * 60 * 60 * 1000; // 3 days
 function dedupeAddresses(addresses, defaultAddress) {
   const seen = new Map();
   for (const addr of addresses) {
-    const key = ['firstName', 'lastName', 'address1', 'address2', 'zip', 'country']
-      .map((f) => (addr[f] || '').trim().toLowerCase())
-      .join('|');
+    const key = addressKey(addr);
     if (!seen.has(key) || addr.id === defaultAddress?.id) seen.set(key, addr);
   }
   return [...seen.values()];
@@ -100,6 +99,51 @@ function normalizeCustomer(customer) {
     addresses,
     orders,
   };
+}
+
+/**
+ * One change to Shopify's address book. `change` is add, update, remove or
+ * makeDefault; `id` is Shopify's own.
+ */
+const SHOPIFY_CHANGES = {
+  add: [CUSTOMER_ADDRESS_CREATE_MUTATION, 'customerAddressCreate'],
+  update: [CUSTOMER_ADDRESS_UPDATE_MUTATION, 'customerAddressUpdate'],
+  remove: [CUSTOMER_ADDRESS_DELETE_MUTATION, 'customerAddressDelete'],
+  makeDefault: [CUSTOMER_DEFAULT_ADDRESS_UPDATE_MUTATION, 'customerDefaultAddressUpdate'],
+};
+
+async function changeInShopify(change, customerAccessToken, { id, address }) {
+  const [query, field] = SHOPIFY_CHANGES[change];
+  const data = await shopifyFetch({
+    query,
+    variables: {
+      customerAccessToken,
+      ...(id ? { [change === 'makeDefault' ? 'addressId' : 'id']: id } : {}),
+      ...(address ? { address } : {}),
+    },
+  });
+  const errors = data[field].customerUserErrors;
+  if (errors && errors.length > 0) throw new Error(errors.map((e) => e.message).join('; '));
+}
+
+/**
+ * Repeat in Shopify a change already saved on our server, so its copy stays
+ * good enough to go back to. Entries are found by what they say, because the
+ * two books number them differently, and Shopify keeps one address many times.
+ */
+async function repeatInShopify(change, customerAccessToken, { before, address }) {
+  const data = await shopifyFetch({ query: CUSTOMER_QUERY, variables: { customerAccessToken } });
+  const same = (addr) => flattenEdges(data.customer?.addresses).filter((a) => addressKey(a) === addressKey(addr));
+  const [first, ...copies] = same(before || address);
+  const send = (what, args) => changeInShopify(what, customerAccessToken, args);
+
+  if (change === 'makeDefault') {
+    if (first) await send('makeDefault', { id: first.id });
+    return;
+  }
+  if (change !== 'remove') await send(first ? 'update' : 'add', { id: first?.id, address });
+  else if (first) await send('remove', { id: first.id });
+  if (change !== 'add') for (const copy of copies) await send('remove', { id: copy.id });
 }
 
 export function AuthProvider({ children }) {
@@ -192,12 +236,14 @@ export function AuthProvider({ children }) {
     const token = tokenRef.current;
     if (!token) return null;
 
-    const data = await shopifyFetch({
-      query: CUSTOMER_QUERY,
-      variables: { customerAccessToken: token },
-    });
+    const [data, book] = await Promise.all([
+      shopifyFetch({ query: CUSTOMER_QUERY, variables: { customerAccessToken: token } }),
+      readAddressBook(token),
+    ]);
 
-    return normalizeCustomer(data.customer);
+    const cust = normalizeCustomer(data.customer);
+    if (!cust) return null;
+    return withBook(cust, await bookBelongingTo(cust.email, book, token));
   }, []);
 
   /**
@@ -509,138 +555,65 @@ export function AuthProvider({ children }) {
   );
 
   /**
-   * Add a new address to the customer's address book.
+   * Make one change to the saved addresses, in whichever book is in use.
    *
-   * @param {Object} address - MailingAddressInput fields
+   * Asks our server first, every time, rather than trusting what the page
+   * loaded with: a tab can stay open across the day the books change over,
+   * and a change written to the wrong one would disappear without a word.
+   *
+   * @param {string} change - add, update, remove or makeDefault
+   * @param {Object} target - { id, address }
    */
-  const addAddress = useCallback(
-    async (address) => {
+  const changeAddress = useCallback(
+    async (change, { id, address }) => {
       try {
         setError(null);
         const token = tokenRef.current;
-        if (!token) throw new Error('Not authenticated');
+        if (!token || !customer) throw new Error('Not authenticated');
 
-        const data = await shopifyFetch({
-          query: CUSTOMER_ADDRESS_CREATE_MUTATION,
-          variables: { customerAccessToken: token, address },
-        });
-
-        const errors = data.customerAddressCreate.customerUserErrors;
-        if (errors && errors.length > 0) {
-          const msg = errors.map((e) => e.message).join('; ');
-          throw new Error(msg);
+        const book = await bookBelongingTo(customer.email, await readAddressBook(token), token);
+        if (book.state === 'down') {
+          throw new Error('We could not save that just now. Please try again in a moment.');
         }
 
-        const cust = await fetchCustomer();
-        setCustomer(cust);
-        return data.customerAddressCreate.customerAddress;
+        const before = id ? customer.addresses.find((a) => a.id === id) : null;
+        // The entry being changed, as the book in use numbers it.
+        const list = book.state === 'ours' ? book.addresses : null;
+        const entry = !id ? null : list
+          ? list.find((a) => a.id === id) || list.find((a) => addressKey(a) === addressKey(before))
+          : String(id).startsWith('gid://') && { id };
+        if (id && !entry) {
+          setCustomer(await fetchCustomer());
+          throw new Error('Your addresses have been refreshed. Please try that again.');
+        }
+
+        if (!list) {
+          await changeInShopify(change, token, { id: entry?.id, address });
+          setCustomer(await fetchCustomer());
+          return;
+        }
+
+        const account = await {
+          add: () => accountAPI.addAddress(address),
+          update: () => accountAPI.updateAddress(entry.id, address),
+          remove: () => accountAPI.deleteAddress(entry.id),
+          makeDefault: () => accountAPI.setDefaultAddress(entry.id),
+        }[change]();
+        setCustomer((c) => withBook(c, { state: 'ours', ...account }));
+        repeatInShopify(change, token, { before: entry, address })
+          .catch((err) => console.warn('Shopify copy of the address not updated:', err.message));
       } catch (err) {
         setError(err);
         throw err;
       }
     },
-    [fetchCustomer]
+    [customer, fetchCustomer]
   );
 
-  /**
-   * Update an existing address.
-   *
-   * @param {string} id - Address GID
-   * @param {Object} address - Updated MailingAddressInput fields
-   */
-  const updateAddress = useCallback(
-    async (id, address) => {
-      try {
-        setError(null);
-        const token = tokenRef.current;
-        if (!token) throw new Error('Not authenticated');
-
-        const data = await shopifyFetch({
-          query: CUSTOMER_ADDRESS_UPDATE_MUTATION,
-          variables: { customerAccessToken: token, id, address },
-        });
-
-        const errors = data.customerAddressUpdate.customerUserErrors;
-        if (errors && errors.length > 0) {
-          const msg = errors.map((e) => e.message).join('; ');
-          throw new Error(msg);
-        }
-
-        const cust = await fetchCustomer();
-        setCustomer(cust);
-      } catch (err) {
-        setError(err);
-        throw err;
-      }
-    },
-    [fetchCustomer]
-  );
-
-  /**
-   * Delete an address from the customer's address book.
-   *
-   * @param {string} id - Address GID to delete
-   */
-  const deleteAddress = useCallback(
-    async (id) => {
-      try {
-        setError(null);
-        const token = tokenRef.current;
-        if (!token) throw new Error('Not authenticated');
-
-        const data = await shopifyFetch({
-          query: CUSTOMER_ADDRESS_DELETE_MUTATION,
-          variables: { customerAccessToken: token, id },
-        });
-
-        const errors = data.customerAddressDelete.customerUserErrors;
-        if (errors && errors.length > 0) {
-          const msg = errors.map((e) => e.message).join('; ');
-          throw new Error(msg);
-        }
-
-        const cust = await fetchCustomer();
-        setCustomer(cust);
-      } catch (err) {
-        setError(err);
-        throw err;
-      }
-    },
-    [fetchCustomer]
-  );
-
-  /**
-   * Set a default shipping address.
-   *
-   * @param {string} addressId - Address GID
-   */
-  const setDefaultAddress = useCallback(
-    async (addressId) => {
-      try {
-        setError(null);
-        const token = tokenRef.current;
-        if (!token) throw new Error('Not authenticated');
-
-        const data = await shopifyFetch({
-          query: CUSTOMER_DEFAULT_ADDRESS_UPDATE_MUTATION,
-          variables: { customerAccessToken: token, addressId },
-        });
-
-        const errors = data.customerDefaultAddressUpdate.customerUserErrors;
-        if (errors && errors.length > 0) {
-          const msg = errors.map((e) => e.message).join('; ');
-          throw new Error(msg);
-        }
-
-        const cust = await fetchCustomer();
-        setCustomer(cust);
-      } catch (err) {
-        setError(err);
-        throw err;
-      }
-    },
-    [fetchCustomer]
-  );
+  const addAddress = useCallback((address) => changeAddress('add', { address }), [changeAddress]);
+  const updateAddress = useCallback((id, address) => changeAddress('update', { id, address }), [changeAddress]);
+  const deleteAddress = useCallback((id) => changeAddress('remove', { id }), [changeAddress]);
+  const setDefaultAddress = useCallback((id) => changeAddress('makeDefault', { id }), [changeAddress]);
 
   /**
    * Manually refresh the customer data.
