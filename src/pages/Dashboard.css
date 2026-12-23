@@ -312,6 +312,35 @@
 
 .ret-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
+/* The replacement picker on an "exchange for another product" return. */
+.ret-pick {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1.25rem 0;
+    border-top: 0.5px solid rgba(255, 255, 255, 0.12);
+}
+.ret-pick-label { font-size: 9px; letter-spacing: 1.5px; color: rgba(255, 255, 255, 0.45); }
+.ret-pick-search { text-transform: none; }
+.nl-results.ret-pick-results { max-height: 340px; margin-bottom: 0; }
+.ret-pick-results .nl-result:disabled { opacity: 0.4; cursor: wait; }
+.ret-pick-chosen { display: flex; gap: 1rem; align-items: flex-start; }
+.ret-pick-chosen img, .ret-pick-noimg {
+    width: 72px;
+    aspect-ratio: 4 / 5;
+    object-fit: cover;
+    flex-shrink: 0;
+    background: rgba(255, 255, 255, 0.06);
+}
+.ret-pick-body { flex: 1; display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
+.ret-pick-title { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; }
+.ret-pick-select { flex: none; width: 100%; max-width: 360px; cursor: pointer; }
+.ret-pick-select option { background: #111; color: #fff; }
+.ret-pick-price { font-size: 10px; letter-spacing: 1px; color: rgba(255, 255, 255, 0.7); }
+.ret-pick-warn, .ret-pick-note { margin: 0; font-size: 10px; letter-spacing: 1px; line-height: 1.6; }
+.ret-pick-warn { color: #e8a060; }
+.ret-pick-note { color: rgba(255, 255, 255, 0.5); }
+
 /* The parcel's contents on the order card. Marking an order delivered is a
    claim about specific garments, so they are shown rather than summarised. */
 .ord-items {
@@ -362,6 +391,10 @@
 @media (--phone) {
     .ret-card { padding: 1.1rem; }
     .ret-meta { grid-template-columns: 1fr; }
+    .ret-pick-chosen { flex-wrap: wrap; }
+    /* The warning needs the width; CHANGE drops under the picture. */
+    .ret-pick-body { flex-basis: calc(100% - 88px); }
+    .nl-results.ret-pick-results { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
     .ord-items { flex-direction: column; gap: 0.8rem; }
 }
 

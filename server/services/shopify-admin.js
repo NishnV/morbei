@@ -730,6 +730,84 @@ function sellable(variant) {
     return variant?.inventory_policy === 'continue' || Number(variant?.inventory_quantity) > 0;
 }
 
+/** "M / Black", or ONE SIZE for a product with no real options. */
+export function variantLabel(product, variant) {
+    const parts = (product?.options || [])
+        .map((o, i) => variant?.[`option${i + 1}`])
+        .filter((v) => v && String(v).trim().toLowerCase() !== 'default title');
+    return parts.length ? parts.join(' / ') : 'ONE SIZE';
+}
+
+function variantImage(product, variant) {
+    return (product?.images || []).find((img) => img.id === variant?.image_id)?.src
+        || product?.image?.src
+        || null;
+}
+
+/**
+ * One product's variants, for the dashboard's exchange picker.
+ *
+ * An exchange for a different product is described by the customer in
+ * words, so a person picks the replacement. This used to mean pasting a raw
+ * variant id; now they pick a product and then one of these. Stock and price
+ * are read fresh, by the same rule the exchange itself applies.
+ */
+export async function exchangeChoices(productId) {
+    let product;
+    try {
+        product = await getProduct(productId);
+    } catch (err) {
+        if (err.status === 404) return null;
+        throw err;
+    }
+    if (!product) return null;
+    return {
+        id: String(product.id),
+        title: product.title,
+        active: product.status === 'active',
+        image: product.image?.src || null,
+        variants: (product.variants || []).map((v) => ({
+            id: String(v.id),
+            label: variantLabel(product, v),
+            pricePaise: Math.round(Number(v.price) * 100),
+            available: sellable(v),
+            image: variantImage(product, v),
+        })),
+    };
+}
+
+/**
+ * The variant a person picked for an exchange, checked again at the moment
+ * the replacement is raised: the picker may have been open for an hour.
+ *
+ * getVariant is cached, so it is used only to find the product; stock and
+ * price come from the product read just now.
+ */
+export async function resolveChosenVariant(variantId) {
+    const gone = { error: 'That item is no longer in Shopify. Choose another.' };
+    let cached;
+    let product;
+    try {
+        cached = await getVariant(variantId);
+        if (!cached?.product_id) return gone;
+        product = await getProduct(cached.product_id);
+    } catch (err) {
+        // Deleted since the picker loaded is the person's to fix; anything
+        // else is Shopify's, and the caller says so.
+        if (err.status === 404) return gone;
+        throw err;
+    }
+    const variant = (product?.variants || []).find((v) => String(v.id) === String(variantId));
+    if (!variant) return gone;
+    if (product.status && product.status !== 'active') {
+        return { error: `${product.title} is not on sale in Shopify. Choose another.` };
+    }
+    if (!sellable(variant)) {
+        return { error: `${product.title} is out of stock in ${variantLabel(product, variant)}. Choose another.` };
+    }
+    return { variant, product };
+}
+
 /**
  * Admin GraphQL, with the same token retry as adminFetch. GraphQL reports
  * most failures as 200 with an `errors` array, so those throw too.

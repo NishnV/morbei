@@ -1447,6 +1447,14 @@ const RETURN_COPY = {
         // understood the swap before the parcel arrives. "in size L" alone
         // reads the same whether they asked to go up, down, or nowhere.
         next: (d) => {
+            // A different product, which the customer only described in
+            // words: name what is coming so they can check we understood.
+            if (d.replacement?.title) {
+                const opts = d.replacement.options && d.replacement.options !== 'ONE SIZE'
+                    ? ` in <strong>${esc(d.replacement.options)}</strong>` : '';
+                return `We have raised a replacement: <strong>${esc(d.replacement.title)}</strong>${opts}. `
+                    + 'There is nothing more to pay, and we will send tracking as soon as it ships.';
+            }
             const swap = d.orderedSize && d.size && d.orderedSize !== d.size
                 ? ` in size <strong>${esc(d.size)}</strong> to replace the <strong>${esc(d.orderedSize)}</strong> you ordered`
                 : d.size ? ` in size <strong>${esc(d.size)}</strong>` : '';

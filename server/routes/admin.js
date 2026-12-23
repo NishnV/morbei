@@ -5,7 +5,8 @@ import { refundPayment } from '../services/razorpay.js';
 import { createDraftOrder, completeDraftOrder, getOrder, gidToNumeric, findSiblingVariant, fulfillOrder,
     refundOrderLine,
     listOrdersTracking, markFulfillmentDelivered, lineDetailsForVariant,
-    setOrderEmail } from '../services/shopify-admin.js';
+    setOrderEmail, searchProducts, exchangeChoices, resolveChosenVariant,
+    variantLabel } from '../services/shopify-admin.js';
 import { primeTracking, invalidateTracking } from '../services/order-tracking.js';
 import { recipientFor } from '../services/recipient.js';
 import { domainAcceptsMail } from '../services/email-domain.js';
@@ -702,6 +703,9 @@ router.get('/returns', async (req, res) => {
                 // So a ₹1 refund against a ₹2,550 line reads as a cap rather
                 // than a mistake.
                 lineValuePaise: r.order_id ? lineValuePaise(r.order_items, r.variant_id) : null,
+                // One unit of what is coming back, for the exchange picker to
+                // compare the replacement's price against.
+                paidUnitPaise: r.order_id ? unitPricePaise(r.order_items, r.variant_id) : null,
                 exchangeSent: r.exchange_sent,
                 refundedPaise: r.refund_amount_paise ? Number(r.refund_amount_paise) : null,
                 refundId: r.refund_id,
@@ -719,6 +723,33 @@ router.get('/returns', async (req, res) => {
     } catch (err) {
         console.error('admin returns list failed:', err.message);
         res.status(500).json({ error: 'Could not load returns' });
+    }
+});
+
+/**
+ * The exchange picker. An exchange for a different product is described by
+ * the customer in words, so a person chooses what to send: a product from
+ * this search, then one of its variants.
+ */
+router.get('/exchange-products', async (req, res) => {
+    try {
+        res.json({ products: await searchProducts(String(req.query.q || '')) });
+    } catch (err) {
+        console.error('exchange product search failed:', err.message);
+        res.status(502).json({ error: 'Could not search products in Shopify.' });
+    }
+});
+
+router.get('/exchange-products/:productId', async (req, res) => {
+    const productId = String(req.params.productId);
+    if (!/^\d{1,20}$/.test(productId)) return res.status(400).json({ error: 'Not a product id.' });
+    try {
+        const product = await exchangeChoices(productId);
+        if (!product) return res.status(404).json({ error: 'That product is not in Shopify.' });
+        res.json({ product });
+    } catch (err) {
+        console.error(`exchange variants failed for ${productId}:`, err.message);
+        res.status(502).json({ error: 'Could not read that product from Shopify.' });
     }
 });
 
@@ -956,38 +987,68 @@ router.post('/returns/:id', async (req, res) => {
             const order = await get('SELECT * FROM orders WHERE id = $1', [row.order_id]);
             if (!order) return res.status(400).json({ error: 'Original order not found.' });
 
-            // An exchange is the same piece in another size. Requests for
-            // another product, from before that option was withdrawn, are
-            // refunded or sorted out with the customer by hand.
-            if (row.resolution !== 'exchange_size' || !row.exchange_size) {
-                return res.status(400).json({
-                    error: 'This return did not ask for a size, so there is nothing to send. Refund it, or ask the customer which size they want.',
-                });
+            // The admin may name a variant directly — only on an exchange for
+            // a different product. That option is no longer offered on the
+            // form, but requests raised before it was withdrawn are still
+            // being honoured, and the customer described what they want in
+            // words, so a person picks it. A size exchange sends the size the
+            // customer chose, and nothing else.
+            const override = req.body?.variantId ? String(req.body.variantId) : null;
+            if (override && row.resolution !== 'exchange_product') {
+                return res.status(400).json({ error: 'A size exchange sends the size the customer chose.' });
             }
-            // Resolving the size talks to Shopify, so it can fail for
-            // reasons that have nothing to do with the request. Caught
-            // here rather than left to the generic handler, which would
-            // report "something went wrong" and leave the operator
-            // guessing whether the size was wrong or Shopify was down.
-            let found;
-            try {
-                found = await findSiblingVariant(gidToNumeric(row.variant_id), row.exchange_size);
-            } catch (err) {
-                console.error(`Variant lookup failed for return ${id}:`, err.message);
-                return res.status(502).json({ error: 'Could not reach Shopify to find that size. Nothing was sent.' });
+            let variantId = override ? gidToNumeric(override) : null;
+            if (override && !(variantId > 0)) return res.status(400).json({ error: 'That is not a variant id.' });
+            let label = null;
+            let resolved = {};
+
+            if (variantId) {
+                // Stock and sale status are checked again here, not trusted
+                // from the picker, which may have been open for an hour.
+                let found;
+                try {
+                    found = await resolveChosenVariant(variantId);
+                } catch (err) {
+                    console.error(`Chosen variant lookup failed for return ${id}:`, err.message);
+                    return res.status(502).json({ error: 'Could not reach Shopify to check that item. Nothing was sent.' });
+                }
+                if (found.error) return res.status(409).json({ error: found.error });
+                label = `${found.product.title} — ${variantLabel(found.product, found.variant)}`;
+                resolved = { variant: found.variant, product: found.product };
+            } else {
+                if (!row.exchange_size) {
+                    return res.status(400).json({
+                        error: row.resolution === 'exchange_product'
+                            ? 'Choose the replacement first.'
+                            : 'No size was requested on this return.',
+                    });
+                }
+                // Resolving the size talks to Shopify, so it can fail for
+                // reasons that have nothing to do with the request. Caught
+                // here rather than left to the generic handler, which would
+                // report "something went wrong" and leave the operator
+                // guessing whether the size was wrong or Shopify was down.
+                let found;
+                try {
+                    found = await findSiblingVariant(gidToNumeric(row.variant_id), row.exchange_size);
+                } catch (err) {
+                    console.error(`Variant lookup failed for return ${id}:`, err.message);
+                    return res.status(502).json({ error: 'Could not reach Shopify to find that size. Nothing was sent.' });
+                }
+                if (found.error) return res.status(409).json({ error: found.error });
+                variantId = found.variant.id;
+                label = `${found.product.title} — ${row.exchange_size}`;
+                // Already fetched; handed on so building the line item below
+                // costs no further Shopify calls.
+                resolved = { variant: found.variant, product: found.product };
             }
-            if (found.error) return res.status(409).json({ error: found.error });
-            const variantId = found.variant.id;
-            const label = `${found.product.title} — ${row.exchange_size}`;
-            // Already fetched; handed on so building the line item below
-            // costs no further Shopify calls.
-            const resolved = { variant: found.variant, product: found.product };
 
             // The replacement goes out at 100% off, so anything it costs above
-            // what the customer paid is given away. A size can be priced
-            // differently from the one bought, and a price can change after
-            // the order. The person can still go ahead — sometimes that is
-            // the right call — but only having been told the figure.
+            // what the customer paid is given away. Shown in the picker, and
+            // checked here too because a size can be priced differently and
+            // a price can change while the dashboard is open. The person can
+            // still go ahead — sometimes that is the right call — but only
+            // having been told the figure.
             const paidPaise = unitPricePaise(order.items, row.variant_id);
             const replacementPaise = Math.round(Number(resolved.variant?.price) * 100);
             if (paidPaise != null && Number.isFinite(replacementPaise) && replacementPaise > paidPaise
@@ -1128,6 +1189,13 @@ router.post('/returns/:id', async (req, res) => {
                     // so the email can state the swap rather than half of it.
                     orderedSize: orderedSizeFor(order?.items, row.variant_id),
                     replacementOrderNumber: newNumber,
+                    // A different product: the email names it, since the
+                    // customer only described it in words and should be able
+                    // to check we understood.
+                    replacement: override ? {
+                        title: resolved.product.title,
+                        options: variantLabel(resolved.product, resolved.variant),
+                    } : null,
                 });
                 return res.json({ id, status: 'exchanged', replacementOrderNumber: newNumber, sent: label });
             } catch (err) {
