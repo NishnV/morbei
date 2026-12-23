@@ -144,6 +144,10 @@ export async function notifyShippedOrders() {
           WHERE status = 'paid'
             AND shopify_order_id IS NOT NULL
             AND shipped_email_at IS NULL
+            -- Fulfilled by hand in Shopify and marked delivered here before
+            -- this ran: the customer has been told it arrived, and "your
+            -- order is on its way" an hour later is false.
+            AND delivered_at IS NULL
             AND created_at > now() - make_interval(days => $1::int)`,
         [SHIPPED_LOOK_BACK_DAYS]
     );
@@ -156,7 +160,7 @@ export async function notifyShippedOrders() {
         const t = tracking.get(String(order.shopify_order_id));
         // Not in the window Shopify returned, or not fulfilled yet. Either way
         // there is nothing to announce; look again next hour.
-        if (!t || t.fulfillmentStatus !== 'fulfilled') continue;
+        if (!t || t.fulfillmentStatus !== 'fulfilled' || t.shipmentStatus === 'delivered') continue;
 
         const claimed = await run(
             `UPDATE orders SET shipped_email_at = now()

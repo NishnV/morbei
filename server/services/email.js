@@ -105,11 +105,14 @@ function thumb(url, width = 160) {
 // As the designs print it — "RS. 7650", no thousands separator.
 const rupees = (n) => `RS. ${Number(n || 0).toLocaleString('en-IN', { useGrouping: false, maximumFractionDigits: 2 })}`;
 
-// Standard is free and slow, priority is paid and quick. The confirmation
-// page quotes 7–14 days whatever was chosen, which is wrong for priority.
-// Days to the far end of each shipping method's window. The order designs
-// show a date rather than the range this replaced.
+// BUSINESS days to the far end of each shipping method's window, which is
+// what checkout sells: "7-14 business days", "3-5 business days". Counted as
+// calendar days here, the email promised a parcel most of a week sooner than
+// the page the customer had just paid on. Must match maxDays in
+// src/data/delivery.js.
 const DELIVERY_DAYS = { standard: 14, priority: 5 };
+const IST_MS = 5.5 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * "27TH SEPTEMBER" — the date the designs put under the heading.
@@ -118,23 +121,53 @@ const DELIVERY_DAYS = { standard: 14, priority: 5 };
  * and the estimate is a 7-14 day range; naming one day as the day it will
  * arrive is a promise nothing here can keep, and the customer who reads it
  * as a commitment writes in on the 28th.
+ *
+ * Null once the date is no longer ahead. A shipping notice counts from the
+ * day of the order, so a parcel that left late was announced with an
+ * estimate that had already gone by.
+ *
+ * Worked in Indian time by shifting the clock and reading it as UTC: the
+ * server runs in UTC, where an order placed before 5.30am is still yesterday.
  */
 function deliveryByDate(order) {
     const method = (order.shipping_method || 'standard').toLowerCase();
-    const days = DELIVERY_DAYS[method] || DELIVERY_DAYS.standard;
-    const d = new Date(order.created_at || Date.now());
-    d.setDate(d.getDate() + days);
-    const n = d.getDate();
+    let left = DELIVERY_DAYS[method] || DELIVERY_DAYS.standard;
+    const d = new Date(new Date(order.created_at || Date.now()).getTime() + IST_MS);
+    while (left > 0) {
+        d.setUTCDate(d.getUTCDate() + 1);
+        if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6) left -= 1;
+    }
+    const today = Math.floor((Date.now() + IST_MS) / DAY_MS);
+    if (Math.floor(d.getTime() / DAY_MS) <= today) return null;
+    const n = d.getUTCDate();
     const suffix = n % 10 === 1 && n !== 11 ? 'ST' : n % 10 === 2 && n !== 12 ? 'ND'
         : n % 10 === 3 && n !== 13 ? 'RD' : 'TH';
-    return `${n}${suffix} ${d.toLocaleString('en-GB', { month: 'long' }).toUpperCase()}`;
+    return `${n}${suffix} ${d.toLocaleString('en-GB', { month: 'long', timeZone: 'UTC' }).toUpperCase()}`;
 }
 
-/** The dated line, at the size the designs give it. */
-const deliveryRow = (order, top = 24) => `
+/** The dated line, at the size the designs give it. Nothing, when there is no date to give. */
+const deliveryRow = (order, top = 24) => {
+    const by = deliveryByDate(order);
+    return by ? `
       <tr><td align="center" bgcolor="#0a0a0a" class="bg-d c-w m-dl" style="background-color:#0a0a0a;padding:${top}px 24px 0 24px;font-family:${FONT_SANS};font-weight:300;font-size:15px;line-height:21px;letter-spacing:1.5px;color:#ffffff;">
-        ESTIMATED DELIVERY BY ${deliveryByDate(order)}
-      </td></tr>`;
+        ESTIMATED DELIVERY BY ${by}
+      </td></tr>` : '';
+};
+
+/**
+ * The order's number, or null when Shopify never told us one.
+ *
+ * These emails used to fall back to our own database id. It looks exactly
+ * like an order number and is a different one: a customer quoting it on the
+ * returns form would be told no such order exists, or name someone else's.
+ */
+const numberOf = (order) => order.shopify_order_number || null;
+const forSubject = (order) => (numberOf(order) ? ` #${numberOf(order)}` : '');
+const numberLine = (order) => (numberOf(order)
+    ? `<span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(numberOf(order)))}</span>` : '');
+
+/** A free replacement for a returned piece, not something that was bought. */
+const isReplacement = (order) => Boolean(order.replacement_for_order_id);
 
 /** The underlined link the order designs use in place of a filled button. */
 const statusLinkRow = (top = 13) => `
@@ -592,22 +625,28 @@ function orderSummaryBlock({ cartLines, order, addr = {}, user = {}, shippingTo 
             <td width="120" align="right" class="c-w ${phone}" style="font-weight:800;font-size:${size}px;line-height:${size + 4}px;letter-spacing:${spacing}px;color:#ffffff;padding-bottom:${bottom}px;">${value}</td>
           </tr>`;
 
+    // A replacement is stored at a price of zero, and printed as one it read
+    // as a receipt for a dress that cost RS. 0. It is not a purchase, so it
+    // says what is true: there is nothing to pay.
+    const free = isReplacement(order);
+
     return `
       <tr><td bgcolor="#0a0a0a" class="bg-d c-w m-label" style="background-color:#0a0a0a;padding:${Number(labelTop)}px 24px 0 24px;font-family:${FONT_SERIF};font-size:12px;letter-spacing:1.44px;color:#ffffff;">
-        ORDER SUMMARY
+        ${free ? 'YOUR REPLACEMENT' : 'ORDER SUMMARY'}
       </td></tr>
 ${hairline(18, 'm-hl-label')}
       <tr><td bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:22px 24px 0 24px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-          ${itemRowsHtml(cartLines, { showPrice: true })}
+          ${itemRowsHtml(cartLines, { showPrice: !free })}
         </table>
       </td></tr>
 ${hairline(0)}
       <tr><td bgcolor="#0a0a0a" class="bg-d m-totals" style="background-color:#0a0a0a;padding:29px 24px 0 24px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-family:${FONT_SANS};">
-          ${totalsRow('SUBTOTAL', rupees(itemsTotal), { bottom: 14, phone: 'm-sub' })}
+          ${free ? totalsRow('TOTAL', 'NO CHARGE', { size: 12, spacing: 1.44, phone: 'm-total' })
+        : `${totalsRow('SUBTOTAL', rupees(itemsTotal), { bottom: 14, phone: 'm-sub' })}
           ${totalsRow(`SHIPPING (${methodLabel})`, shippingPaid > 0 ? rupees(shippingPaid) : 'FREE', { bottom: 32, phone: 'm-ship' })}
-          ${totalsRow('TOTAL', rupees(paid), { size: 12, spacing: 1.44, phone: 'm-total' })}
+          ${totalsRow('TOTAL', rupees(paid), { size: 12, spacing: 1.44, phone: 'm-total' })}`}
         </table>
       </td></tr>
 ${shippingTo ? `${hairline(33, 'm-hl-total')}
@@ -657,12 +696,12 @@ export async function sendOrderConfirmation({ order, user, cartLines, shippingAd
 
 
     const customerHtml = shell({
-        title: `Order ${orderNo}`,
+        title: numberOf(order) ? `Order ${orderNo}` : 'Your order',
         // No eyebrow: the design leads on the serif heading, with the status
         // as a quiet line beneath it.
         heading: 'THANK YOU',
-        intro: `YOUR ORDER HAS BEEN CONFIRMED<br>
-                <span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
+        intro: `YOUR ORDER HAS BEEN CONFIRMED${numberOf(order) ? `<br>
+                ${numberLine(order)}` : ''}`,
         isTest: Boolean(order.is_test),
         // Everything sits in the body because the design puts the link
         // between the dated line and the summary, where the shell's own cta
@@ -694,7 +733,7 @@ export async function sendOrderConfirmation({ order, user, cartLines, shippingAd
             deliver({
                 from: STORE_FROM,
                 to: user.email,
-                subject: `Your MORBEI order #${orderNo} is confirmed`,
+                subject: `Your MORBEI order${forSubject(order)} is confirmed`,
                 html: customerHtml,
             })
         );
@@ -746,14 +785,14 @@ export async function sendShipmentNotice({ order, user, cartLines, tracking }) {
         from: STORE_FROM,
         to: user.email,
         replyTo: STORE_EMAIL || undefined,
-        subject: `Your MORBEI order #${orderNo} is on its way`,
+        subject: `Your MORBEI ${isReplacement(order) ? 'replacement' : 'order'}${forSubject(order)} is on its way`,
         html: shell({
             title: `Order ${orderNo} shipped`,
-            heading: 'YOUR ORDER HAS BEEN SHIPPED',
+            heading: isReplacement(order) ? 'YOUR REPLACEMENT HAS BEEN SHIPPED' : 'YOUR ORDER HAS BEEN SHIPPED',
             logoGap: 62,
             footerTop: 18,
             phone: PHONE_SHIPPED,
-            intro: `<span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
+            intro: numberLine(order),
             isTest: Boolean(order.is_test),
             // Tracking first, because on a shipping notice it is the thing
             // being waited for; then the same summary the other two carry.
@@ -844,14 +883,14 @@ export async function sendDeliveryNotice({ order, user, cartLines, returnWindowD
         from: STORE_FROM,
         to: user.email,
         replyTo: STORE_EMAIL || undefined,
-        subject: `Your MORBEI order #${orderNo} has been delivered`,
+        subject: `Your MORBEI ${isReplacement(order) ? 'replacement' : 'order'}${forSubject(order)} has been delivered`,
         html: shell({
             title: `Order ${orderNo} delivered`,
-            heading: 'YOUR ORDER HAS BEEN DELIVERED!',
+            heading: isReplacement(order) ? 'YOUR REPLACEMENT HAS BEEN DELIVERED!' : 'YOUR ORDER HAS BEEN DELIVERED!',
             logoGap: 64,
             footerTop: 18,
             phone: { logoGap: 24, introTop: 6, labelTop: 39 },
-            intro: `<span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
+            intro: numberLine(order),
             isTest: Boolean(order.is_test),
             // Order of the design: ask how it went first, while the parcel
             // is still in their hands, then the returns window, then the
@@ -888,7 +927,7 @@ export async function sendOrderCancellation({ order, user, refundAmountPaise, re
     const customerHtml = shell({
         title: `Order ${orderNo} cancelled`,
         heading: 'YOUR ORDER HAS BEEN CANCELLED',
-        intro: `<span class="c-w" style="color:#ffffff;letter-spacing:0.22em;">ORDER NO. ${esc(String(orderNo))}</span>`,
+        intro: numberLine(order),
         body: `${statusRow(refunded ? `REFUND OF ${refundText}` : 'NOTHING WAS CHARGED')}
 ${returnStatusLink()}
 ${lines.length ? `
@@ -924,7 +963,7 @@ ${hairline(58, 'm-hl-close')}`,
         mailPromises.push(deliver({
             from: STORE_FROM,
             to: user.email,
-            subject: `Your MORBEI order #${orderNo} has been cancelled`,
+            subject: `Your MORBEI order${forSubject(order)} has been cancelled`,
             html: customerHtml,
         }));
     }
@@ -943,17 +982,20 @@ ${hairline(58, 'm-hl-close')}`,
  * Alert the store when a refund could not be issued during cancellation —
  * the customer expects their money back, so this needs manual follow-up.
  */
-export async function sendRefundFailureAlert({ orderId, paymentId, amountPaise, errorMessage }) {
+export async function sendRefundFailureAlert({ orderId, orderNumber, paymentId, amountPaise, errorMessage }) {
     if (!STORE_EMAIL) return;
     const amount = (Number(amountPaise || 0) / 100).toFixed(2);
+    // The number the team knows the order by. Our own row id was printed here
+    // as "order #57", and somebody was asked to refund it by hand.
+    const which = orderNumber ? `order #${orderNumber}` : `an order with no Shopify number (our record ${orderId})`;
     await deliver({
         from: STORE_FROM,
         to: STORE_EMAIL,
-        subject: `⚠️ ACTION NEEDED: refund failed for order #${orderId}`,
+        subject: `⚠️ ACTION NEEDED: refund failed for ${which}`,
         html: `
         <div style="font-family:Arial,sans-serif;max-width:600px;">
             <h2 style="font-size:16px;letter-spacing:0.15em;color:#b00;">REFUND FAILED</h2>
-            <p>A customer cancelled order #${orderId} but the automatic refund did not go through. Refund them manually from the Razorpay dashboard.</p>
+            <p>A customer tried to cancel ${esc(which)}, but the automatic refund did not go through, so the order has NOT been cancelled. Check it in the Razorpay dashboard. The customer can try again; if you refund by hand, cancel the order in Shopify too.</p>
             <p><strong>Payment ID:</strong> ${esc(paymentId || 'unknown')}</p>
             <p><strong>Amount to refund:</strong> ₹${amount}</p>
             <p><strong>Error:</strong> ${esc(errorMessage || '')}</p>
@@ -1299,12 +1341,12 @@ export async function sendFulfillmentFailureAlert({ orderId, razorpayPaymentId, 
     await deliver({
         from: STORE_FROM,
         to: STORE_EMAIL,
-        subject: `⚠️ ACTION NEEDED: payment captured, order #${orderId} not created`,
+        subject: `⚠️ ACTION NEEDED: payment captured, no Shopify order created (our record ${orderId})`,
         html: `
         <div style="font-family:Arial,sans-serif;max-width:600px;">
             <h2 style="color:#b00020;">Payment captured but Shopify order creation FAILED</h2>
-            <p>The customer has been charged, but no Shopify order exists yet. The webhook will retry automatically; if this order does not turn to 'paid' soon, create the order manually or refund.</p>
-            <p><strong>Local order ID:</strong> #${orderId}</p>
+            <p>The customer has been charged, but we could not confirm a Shopify order for it. The system tries again every hour for three days. Look for the order in Shopify before doing anything by hand: creating or refunding it while the retries are running can ship or refund it twice.</p>
+            <p><strong>Our record (not an order number):</strong> ${orderId}</p>
             <p><strong>Razorpay payment:</strong> ${esc(razorpayPaymentId)}</p>
             <p><strong>Customer:</strong> ${esc(userEmail)}</p>
             <p><strong>Amount:</strong> ₹${(Number(amountPaise) / 100).toFixed(2)}</p>
@@ -1382,7 +1424,10 @@ const RETURN_COPY = {
         status: (d) => (d.selfShip ? 'PLEASE POST IT TO US' : 'WE ARE BOOKING A PICKUP'),
         next: (d) => (d.selfShip
             ? 'Keep the item unused and unworn, with its tags and original packaging intact, and post it to the address below. Reply to this email with the courier and tracking number once it is on its way, and we will take it from there.'
-            : 'We will send the pickup tracking details shortly. Please keep the item unused and unworn, with its tags and original packaging intact, and ready to hand over.'),
+            : 'We will send the pickup tracking details shortly. Please keep the item unused and unworn, with its tags and original packaging intact, and ready to hand over.')
+            // Typed on the dashboard for the customer — "pickup within 2-5
+            // days" — and until now stored there and never sent.
+            + (d.note ? `<br><br>${esc(d.note)}` : ''),
         extra: (d) => (d.selfShip
             ? hairline(40, 'm-hl-total') + labelledBlock('SEND IT TO', RETURN_ADDRESS.map(esc).join('<br>'))
             : ''),
@@ -1437,9 +1482,12 @@ const RETURN_COPY = {
       </td></tr>`;
         },
     },
+    // Sent when the replacement is ordered, which is days before it leaves.
+    // It used to say "on its way", then promise tracking "as soon as it
+    // ships" two lines down. The shipping notice says it when it is true.
     exchanged: {
-        subject: (n) => `Your replacement is on its way — order #${n}`,
-        heading: 'YOUR REPLACEMENT IS ON ITS WAY',
+        subject: (n) => `Your replacement is confirmed — order #${n}`,
+        heading: 'YOUR REPLACEMENT IS CONFIRMED',
         status: (d) => (d.replacementOrderNumber
             ? `REPLACEMENT ORDER NO. ${esc(String(d.replacementOrderNumber))}`
             : 'THERE IS NOTHING MORE TO PAY'),

@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { get, all, run } from '../db/pg.js';
 import { deliver, deliverBatch, BATCH_SIZE } from './mailer.js';
 import { renderNewsletter, NEWSLETTER_SENDER, siteLink } from './email.js';
-import { describeDiscountCode } from './discount.js';
+import { describeDiscountCode, CODES_WORK_AT_CHECKOUT } from './discount.js';
 import { productsByIds, listMarketingConsent } from './shopify-admin.js';
 import { unsubscribeUrl, oneClickUrl } from './unsubscribe.js';
 import { notifySlackError, notifySlackNotice } from './slack.js';
@@ -83,6 +83,13 @@ export async function resolveContent(content) {
     }
     if (c.discountNote && !c.discountCode) warnings.push('The discount note is not shown without a code.');
     if (!c.preheader) warnings.push('No preview text: inboxes will show the first words of the email instead.');
+
+    // The wording makes the same promise as the code box, and outlives it:
+    // clear the code and "use the code below at checkout" is still there.
+    if (!CODES_WORK_AT_CHECKOUT
+        && /\b(use|enter|apply|with)\b[^.!?\n]{0,40}\bcode\b/i.test([c.subject, c.preheader, c.heading, c.intro, c.body].join('\n'))) {
+        errors.push('The text tells people to use a code, but the website checkout has no place to enter one yet. Remove that line.');
+    }
 
     let discount = null;
     if (c.discountCode) {

@@ -38,21 +38,6 @@ const TEMPLATES = [
         },
     },
     {
-        key: 'offer',
-        label: 'OFFER',
-        content: {
-            subject: 'A little something for you',
-            preheader: 'For a limited time, on us.',
-            heading: 'A LITTLE SOMETHING FOR YOU',
-            intro: 'FOR A LIMITED TIME',
-            body: 'As one of the first to hear from us, here is a little something on your next piece.\n\n**Use the code below at checkout.**',
-            discountNote: 'Applied at checkout',
-            productsTitle: 'PICKED FOR YOU',
-            ctaLabel: 'SHOP NOW',
-            ctaLink: '/shop/all',
-        },
-    },
-    {
         key: 'note',
         label: 'A NOTE',
         content: {
@@ -366,8 +351,13 @@ const Editor = ({ token, id, onClose }) => {
                             <textarea className="ret-note nl-textarea" value={content.body || ''} onChange={set('body')} rows={8} maxLength={5000} />
                         </Field>
 
+                        {/* Checkout cannot apply a code (CODES_WORK_AT_CHECKOUT in
+                            server/services/discount.js), so none is asked for. The
+                            box stays only on a draft that already has one, so it
+                            can be cleared. */}
+                        {(content.discountCode || preview?.discount) && (<>
                         <h2 className="dash-subtitle">DISCOUNT</h2>
-                        <Field label="CODE" hint="Optional. Create the code in Shopify first (Discounts) — it is checked there before anything is sent.">
+                        <Field label="CODE" hint="Customers cannot use codes on the website yet. Clear this to send.">
                             <input className="ret-note" value={content.discountCode || ''} onChange={set('discountCode')} maxLength={40} />
                         </Field>
                         {content.discountCode && preview?.discount && (
@@ -375,6 +365,7 @@ const Editor = ({ token, id, onClose }) => {
                                 {preview.discount.endsAt ? `, UNTIL ${new Date(preview.discount.endsAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }).toUpperCase()}` : ', NO END DATE'}</p>
                         )}
                         <Field label="NOTE UNDER THE CODE"><input className="ret-note" value={content.discountNote || ''} onChange={set('discountNote')} maxLength={100} /></Field>
+                        </>)}
 
                         <h2 className="dash-subtitle">PRODUCTS ({products.length} / 6)</h2>
                         <Field label="TITLE ABOVE THEM"><input className="ret-note" value={content.productsTitle || ''} onChange={set('productsTitle')} maxLength={40} /></Field>

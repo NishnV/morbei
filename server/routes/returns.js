@@ -49,16 +49,20 @@ function cleanMedia(value) {
  * The order behind an order number + email, or null. Shared by lookup and
  * submit: submit re-runs it rather than trusting what the browser sends back,
  * since nothing stops a caller skipping the lookup entirely.
+ *
+ * By the order's corrected address when it has one. The account keeps the
+ * mistyped one, so matching on that turned away the customer's real address
+ * and posted every return notice to the address known to be wrong.
  */
 async function findOrder(orderNumber, email) {
     const n = parseInt(String(orderNumber).replace(/[^0-9]/g, ''), 10);
     if (!Number.isFinite(n) || !email) return null;
     return get(
-        `SELECT o.*, u.email AS user_email
+        `SELECT o.*, COALESCE(o.email, u.email) AS user_email
            FROM orders o
            JOIN users u ON u.id = o.user_id
           WHERE o.shopify_order_number = $1
-            AND lower(u.email) = lower($2)
+            AND lower(COALESCE(o.email, u.email)) = lower($2)
             AND o.razorpay_payment_id IS NOT NULL`,
         [n, String(email).trim()]
     );
@@ -259,7 +263,7 @@ router.post('/', optionalAuthenticate, async (req, res) => {
         // number and the email that placed it, both.
         const order = req.user
             ? await get(
-                `SELECT o.*, u.email AS user_email
+                `SELECT o.*, COALESCE(o.email, u.email) AS user_email
                    FROM orders o JOIN users u ON u.id = o.user_id
                   WHERE o.shopify_order_number = $1
                     AND o.user_id = $2

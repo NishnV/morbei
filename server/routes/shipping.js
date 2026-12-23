@@ -4,6 +4,7 @@ import { cancelOrder, getOrderTracking } from '../services/shopify-admin.js';
 import { refundPayment, fetchOrderPayments } from '../services/razorpay.js';
 import { sendOrderCancellation, sendRefundFailureAlert } from '../services/email.js';
 import { notifySlackError } from '../services/slack.js';
+import { recipientFor } from '../services/recipient.js';
 import { get, run } from '../db/pg.js';
 
 const router = Router();
@@ -16,6 +17,10 @@ const CANCEL_CLAIM_STALE_MINUTES = 10;
 // Find the captured payment for an order. Paid orders record the id directly;
 // orders still 'pending' (verify never completed) may still have a captured
 // payment on the Razorpay order — look it up so money is never left behind.
+//
+// Throws when Razorpay cannot be asked. That used to be reported as "no
+// payment", so an outage cancelled the order, kept the money, and emailed
+// the customer that nothing had been charged.
 async function findCapturedPayment(order) {
     if (order.razorpay_payment_id) {
         return { id: order.razorpay_payment_id };
@@ -27,7 +32,7 @@ async function findCapturedPayment(order) {
     } catch (err) {
         console.error('findCapturedPayment failed:', err.message);
         notifySlackError('findCapturedPayment failed', err).catch(() => {});
-        return null;
+        throw Object.assign(new Error('PAYMENT_LOOKUP_FAILED'), { cause: err });
     }
 }
 
@@ -74,6 +79,16 @@ router.post('/cancel/:orderId', authenticate, async (req, res) => {
         );
         if (!order) return res.status(404).json({ error: 'Order not found' });
         if (order.status === 'cancelled') return res.status(400).json({ error: 'Order already cancelled' });
+        // A replacement costs nothing, and carries the payment of the order it
+        // replaces. Cancelling one asked Razorpay to refund zero against that
+        // payment, and would have told a customer who had paid, and sent the
+        // piece back, that nothing was charged. What they want instead is a
+        // refund on the return, which is a person's decision.
+        if (order.replacement_for_order_id) {
+            return res.status(409).json({
+                error: 'This is a free replacement, so it cannot be cancelled here. Please contact us and we will sort it out.',
+            });
+        }
         if (order.status === 'processing') {
             return res.status(409).json({ error: 'Order is being processed, please try again shortly' });
         }
@@ -109,7 +124,15 @@ router.post('/cancel/:orderId', authenticate, async (req, res) => {
 
         // Refund whatever was actually captured (paid orders, or pending orders
         // whose payment went through but never got verified).
-        const payment = await findCapturedPayment(order);
+        let payment;
+        try {
+            payment = await findCapturedPayment(order);
+        } catch {
+            await run('UPDATE orders SET cancel_claimed_at = NULL WHERE id = $1', [order.id]);
+            return res.status(503).json({
+                error: 'We could not check your payment just now, so nothing was cancelled. Please try again in a few minutes.',
+            });
+        }
         let refundId = null;
         let refundedPaise = 0;
 
@@ -142,6 +165,7 @@ router.post('/cancel/:orderId', authenticate, async (req, res) => {
                 ).catch(() => {});
                 sendRefundFailureAlert({
                     orderId: order.id,
+                    orderNumber: order.shopify_order_number,
                     paymentId: payment.id,
                     amountPaise: Number(order.total_amount),
                     errorMessage: err.message,
@@ -169,7 +193,12 @@ router.post('/cancel/:orderId', authenticate, async (req, res) => {
             [refundId, order.id]
         );
 
-        const user = await get('SELECT * FROM users WHERE id = $1', [order.user_id]).catch(() => null);
+        // The order's own address when it has been corrected, like every
+        // other notice about it.
+        const user = recipientFor(
+            await get('SELECT * FROM users WHERE id = $1', [order.user_id]).catch(() => null),
+            order
+        );
         if (user) {
             sendOrderCancellation({ order, user, refundAmountPaise: refundedPaise, refundId })
                 .catch(err => {

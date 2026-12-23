@@ -4,15 +4,8 @@ import { ordersAPI, shippingAPI } from '../lib/api';
 import Modal from '../components/ui/Modal';
 import './Checkout.css';
 import { shopifyImage } from '../utils/shopifyImage';
+import { getDeliveryOption, deliveryDates } from '../data/delivery';
 import { FULFILLMENT_STEPS, getStatusIndex, canReturn, returnWindow } from '../utils/orderStatus';
-
-function getEstDelivery(createdAt) {
-    const base = createdAt ? new Date(createdAt) : new Date();
-    const start = new Date(base); start.setDate(start.getDate() + 7);
-    const end = new Date(base); end.setDate(end.getDate() + 14);
-    const fmt = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase();
-    return `${fmt(start)}-${fmt(end)}`;
-}
 
 const OrderDetails = () => {
     const [orders, setOrders] = useState([]);
@@ -193,7 +186,7 @@ const OrderDetails = () => {
                                                 </span>
                                             </div>
                                         )
-                                    ) : statusIdx === 0 ? (
+                                    ) : statusIdx === 0 && !order.isReplacement ? (
                                         <button className="cancel-order-btn" onClick={handleCancel}>CANCEL</button>
                                     ) : null}
                                 </div>
@@ -250,7 +243,7 @@ const OrderDetails = () => {
                                         </div>
                                     ) : (
                                         <span className="est-delivery-badge">
-                                            ESTIMATED DELIVERY {getEstDelivery(order.createdAt)}
+                                            ESTIMATED DELIVERY {deliveryDates(getDeliveryOption(order.shippingMethod), order.createdAt || new Date())}
                                         </span>
                                     )}
                                 </div>

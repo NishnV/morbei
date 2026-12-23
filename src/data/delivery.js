@@ -38,6 +38,22 @@ export function getDeliveryOption(method) {
     return DELIVERY_OPTIONS[method] || DELIVERY_OPTIONS.standard;
 }
 
+/** Monday to Friday, matching deliveryByDate in server/services/email.js. */
+function addBusinessDays(from, days) {
+    const d = new Date(from);
+    for (let left = days; left > 0;) {
+        d.setDate(d.getDate() + 1);
+        if (d.getDay() !== 0 && d.getDay() !== 6) left -= 1;
+    }
+    return d;
+}
+
+/** "JAN 1 - JAN 12", the window counted from `from` in the business days it is sold in. */
+export function deliveryDates(option, from = new Date()) {
+    const fmt = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase();
+    return `${fmt(addBusinessDays(from, option.minDays))} - ${fmt(addBusinessDays(from, option.maxDays))}`;
+}
+
 /** Human-readable window, e.g. "7-14 business days". */
 export function deliveryWindow(option) {
     return `${option.minDays}-${option.maxDays} business days`;

@@ -966,7 +966,7 @@ const ProductDetail = () => {
                         <AccordionItem title="SHIPPING" isOpen={activeAccordion === 'ship'} onClick={() => toggleAccordion('ship')}>
                             {product.metafields?.shipping
                                 ? paragraphs(product.metafields.shipping).map((line, i) => <p key={i}>{line}</p>)
-                                : <p>Free standard shipping on all orders. Returns accepted within 14 days.</p>}
+                                : <p>Free standard shipping on all orders. Returns accepted within 7 days of delivery.</p>}
                         </AccordionItem>
                     </div>
                 </div>

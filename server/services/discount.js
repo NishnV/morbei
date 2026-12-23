@@ -23,6 +23,18 @@ import { adminToken } from './shopify-token.js';
  * a deploy is no more real than one that never existed.
  */
 
+/**
+ * Whether a customer can use a code on morbei.com at all.
+ *
+ * They cannot. Our own checkout prices the bag itself and has no box for a
+ * code and no step that takes one off, so a code that is real and ACTIVE in
+ * Shopify is still worth nothing here. Every check below asks Shopify and
+ * none of them could see that. Until checkout takes codes, no email may
+ * offer one. Turn this on in the same change that teaches
+ * routes/payment.js to apply them.
+ */
+export const CODES_WORK_AT_CHECKOUT = false;
+
 const CODE = process.env.WELCOME_DISCOUNT_CODE?.trim();
 const TTL_MS = 15 * 60 * 1000;
 
@@ -40,7 +52,7 @@ const money = (amount, currency) => {
  *          nothing about a discount, which is always safe.
  */
 export async function welcomeOffer() {
-    if (!CODE) return null;
+    if (!CODE || !CODES_WORK_AT_CHECKOUT) return null;
     if (cache.offer !== undefined && Date.now() - cache.at < TTL_MS) return cache.offer;
 
     let offer = null;
@@ -119,6 +131,10 @@ export async function checkWelcomeOffer() {
         console.log('Welcome email: no WELCOME_DISCOUNT_CODE set — no discount is offered.');
         return;
     }
+    if (!CODES_WORK_AT_CHECKOUT) {
+        console.warn(`Welcome email: ${CODE} is not offered — the website checkout cannot apply discount codes.`);
+        return;
+    }
     // Reach past the cache to get the reason, not just the null.
     cache = { at: 0, offer: null };
     const offer = await welcomeOffer();
@@ -152,6 +168,9 @@ const CODE_TTL_MS = 60 * 1000;
 export async function describeDiscountCode(rawCode) {
     const code = String(rawCode || '').trim().toUpperCase();
     if (!code) return { error: 'no code given' };
+    if (!CODES_WORK_AT_CHECKOUT) {
+        return { error: 'the website checkout has no place to enter a code yet, so customers could not use it. Remove the code' };
+    }
     if (!/^[A-Z0-9_-]{2,40}$/.test(code)) return { error: 'a code is letters, numbers, - and _ only' };
 
     const hit = codeCache.get(code);

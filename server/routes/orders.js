@@ -20,6 +20,8 @@ function serializeOrder(o) {
         shiprocketOrderId: o.shiprocket_order_id,
         awb: o.shiprocket_awb,
         refundId: o.refund_id,
+        // Free, sent for a return. Not something to cancel for a refund.
+        isReplacement: Boolean(o.replacement_for_order_id),
         createdAt: o.created_at,
         deliveredAt: o.delivered_at,
     };
@@ -82,7 +84,7 @@ router.post('/lookup', async (req, res) => {
                FROM orders o
                JOIN users u ON u.id = o.user_id
               WHERE o.shopify_order_number = $1
-                AND lower(u.email) = lower($2)
+                AND lower(COALESCE(o.email, u.email)) = lower($2)
                 AND o.razorpay_payment_id IS NOT NULL`,
             [number, email]
         );

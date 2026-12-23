@@ -524,8 +524,9 @@ function orderedOptionsFor(itemsJson, variantId) {
 function notifyReturn(kind, row, extra = {}) {
     (async () => {
         let line = null;
+        let order = null;
         try {
-            const order = row.order_id
+            order = row.order_id
                 ? await get('SELECT * FROM orders WHERE id = $1', [row.order_id])
                 : null;
             line = JSON.parse(order?.items || '[]').find((i) => i.variantId === row.variant_id) || null;
@@ -533,7 +534,9 @@ function notifyReturn(kind, row, extra = {}) {
             console.error(`return ${kind} email: could not read the order line:`, err.message);
         }
         await sendReturnUpdate(kind, {
-            to: row.email,
+            // An address corrected on the order since the request was made
+            // wins over the one written down then.
+            to: order?.email || row.email,
             name: row.full_name,
             orderNumber: row.shopify_order_number,
             product: row.product_title,

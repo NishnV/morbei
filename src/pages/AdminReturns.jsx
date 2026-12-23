@@ -89,6 +89,9 @@ const AdminReturns = ({ token }) => {
                 await adminAPI.act(token, id, action, notes[id] || '', undefined,
                     { ...extras, acceptPriceDifference: true });
             }
+            // Sent. Left in place, a message to approve with would still be
+            // in the box, and go out again, when the parcel is inspected.
+            setNotes((p) => ({ ...p, [id]: '' }));
             await load();
         } catch (err) {
             setError(err.message);
@@ -200,12 +203,20 @@ const AdminReturns = ({ token }) => {
 
                     {['requested', 'approved', 'in_transit', 'received', 'refunded'].includes(r.status) && (
                         <div className="ret-actions">
-                            <input
-                                className="ret-note"
-                                placeholder="NOTE (OPTIONAL)"
-                                value={notes[r.id] || ''}
-                                onChange={(e) => setNotes((p) => ({ ...p, [r.id]: e.target.value }))}
-                            />
+                            {/* Only where it goes somewhere, and labelled with
+                                where. It was offered at every step, and a pickup
+                                window typed here for a customer was stored and
+                                never sent. */}
+                            {(r.status === 'requested' || r.status === 'received') && (
+                                <input
+                                    className="ret-note"
+                                    placeholder={r.status === 'requested'
+                                        ? 'MESSAGE TO THE CUSTOMER — SENT IN THE EMAIL (OPTIONAL)'
+                                        : 'NOTE — EMAILED TO THE CUSTOMER ONLY IF INSPECTION FAILED'}
+                                    value={notes[r.id] || ''}
+                                    onChange={(e) => setNotes((p) => ({ ...p, [r.id]: e.target.value }))}
+                                />
+                            )}
                             {r.status === 'requested' && (
                                 <>
                                     {/* Two approvals, because the customer is told two
@@ -261,7 +272,10 @@ const AdminReturns = ({ token }) => {
                                             + 'The customer is emailed that it was not accepted and is being sent back. '
                                             + 'No refund is issued. Put the reason in the note first.'
                                         )) return;
-                                        act(r.id, 'inspection_failed', { awb: awbs[r.id] || '' });
+                                        // No tracking number: the one held here is for the
+                                        // parcel's journey to us, and the email gave it
+                                        // to the customer as the way back to them.
+                                        act(r.id, 'inspection_failed');
                                     }}
                                 >
                                     FAILED INSPECTION

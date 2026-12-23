@@ -10,7 +10,7 @@ import {
 } from '../lib/api';
 import { rememberPendingOrder } from '../lib/pendingOrder';
 import { SHIPPABLE_COUNTRIES, getStatesForCountry } from '../data/countries';
-import { DELIVERY_OPTIONS, getDeliveryOption, deliveryWindow } from '../data/delivery';
+import { DELIVERY_OPTIONS, getDeliveryOption, deliveryWindow, deliveryDates } from '../data/delivery';
 import './Checkout.css';
 import '../styles/verify.css';
 
@@ -664,16 +664,13 @@ const Checkout = () => {
         currencyCode: cost?.totalAmount?.currencyCode || 'INR',
     });
     const totalFormatted = cost?.totalAmount ? formatPrice(money(grandTotalRupees)) : '—';
-    const estStart = new Date(); estStart.setDate(estStart.getDate() + delivery.minDays);
-    const estEnd = new Date(); estEnd.setDate(estEnd.getDate() + delivery.maxDays);
-    const fmt = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase();
 
     const headerRight = () => {
         if (currentStep === 1) {
             return (
                 <div className="checkout-total-info">
                     <span className="total-value-v3">
-                        {fmt(estStart)} - {fmt(estEnd)} [{delivery.label}] {cartCount} {cartCount === 1 ? 'ITEM' : 'ITEMS'}
+                        {deliveryDates(delivery)} [{delivery.label}] {cartCount} {cartCount === 1 ? 'ITEM' : 'ITEMS'}
                     </span>
                 </div>
             );

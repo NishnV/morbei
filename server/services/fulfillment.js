@@ -3,6 +3,22 @@ import { sendOrderConfirmation, sendFulfillmentFailureAlert } from './email.js';
 import { notifySlackError, notifySlackOrder } from './slack.js';
 import { get, run } from '../db/pg.js';
 
+/**
+ * The new order, asked for up to three times. Its number is on every email
+ * and page from here on and nothing fills it in later, so one dropped
+ * request should not cost the customer their order number for good.
+ */
+async function readNewOrder(shopifyOrderId) {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await getOrder(shopifyOrderId);
+        } catch (err) {
+            if (attempt === 3) throw err;
+            await new Promise((r) => setTimeout(r, attempt * 700));
+        }
+    }
+}
+
 // The single source of truth for what a customer is charged for delivery.
 // Four places in the UI used to quote four different free-shipping thresholds
 // that no code implemented — if you change this, change the copy too:
@@ -92,10 +108,10 @@ export async function fulfillPaidOrder(order, razorpayPaymentId) {
         // — so there is no reason to be quick about it.
 
         // Shopify's sequential order number is the customer-facing one; if the
-        // lookup fails, emails/pages fall back to the local id rather than block
+        // lookup fails, the emails leave the number out rather than block
         let shopifyOrderNumber = null;
         try {
-            const orderData = await getOrder(shopifyOrderId);
+            const orderData = await readNewOrder(shopifyOrderId);
             shopifyOrderNumber = orderData?.order?.order_number ?? null;
 
             // The Shopify order is marked fully paid regardless of its total, so

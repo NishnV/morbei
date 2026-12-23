@@ -94,7 +94,7 @@ const STATIC_ROUTES = [
     { path: '/contact', title: 'CONTACT | MORBEI', description: 'Get in touch with MORBEI.' },
     { path: '/faqs', title: 'FAQ | MORBEI', description: 'Answers to common questions about MORBEI orders, shipping and returns.' },
     { path: '/shipping', title: 'SHIPPING | MORBEI', description: 'Free standard shipping on all domestic orders within India.' },
-    { path: '/returns', title: 'RETURNS | MORBEI', description: 'MORBEI returns and exchanges — 14 days from delivery.' },
+    { path: '/returns', title: 'RETURNS | MORBEI', description: 'MORBEI returns and exchanges — 7 days from delivery.' },
 ];
 
 let written = 0;
