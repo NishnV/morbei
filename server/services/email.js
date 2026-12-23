@@ -1447,21 +1447,38 @@ const RETURN_COPY = {
         // understood the swap before the parcel arrives. "in size L" alone
         // reads the same whether they asked to go up, down, or nowhere.
         next: (d) => {
-            // A different product, which the customer only described in
-            // words: name what is coming so they can check we understood.
-            if (d.replacement?.title) {
-                const opts = d.replacement.options && d.replacement.options !== 'ONE SIZE'
-                    ? ` in <strong>${esc(d.replacement.options)}</strong>` : '';
-                return `We have raised a replacement: <strong>${esc(d.replacement.title)}</strong>${opts}. `
-                    + 'There is nothing more to pay, and we will send tracking as soon as it ships.';
-            }
             const swap = d.orderedSize && d.size && d.orderedSize !== d.size
                 ? ` in size <strong>${esc(d.size)}</strong> to replace the <strong>${esc(d.orderedSize)}</strong> you ordered`
                 : d.size ? ` in size <strong>${esc(d.size)}</strong>` : '';
             return `We have raised a replacement${swap}. There is nothing more to pay, and we will send tracking as soon as it ships.`;
         },
+        // The row under this heading is what is coming, not what came back.
+        // It used to be the returned piece, so a customer waiting for an M
+        // opened "your replacement is on its way" and saw an S.
+        summaryTitle: 'YOUR REPLACEMENT',
+        summaryLine: (d, returned) => replacementLine(d, returned),
+        extra: (d, returned) => {
+            const was = [returned.title, lineOptions(returned)].filter(Boolean).map((v) => esc(v)).join(' — ');
+            return hairline(40, 'm-hl-total') + labelledBlock('THIS REPLACES', `${was}, which you returned.`);
+        },
     },
 };
+
+/**
+ * The replacement's own row. `d.replacementLine` is the variant being sent;
+ * if Shopify could not describe it, the returned piece in the new size says
+ * the same thing, since an exchange only ever changes the size.
+ */
+function replacementLine(d, returned) {
+    if (d.replacementLine?.title) return { ...d.replacementLine, quantity: 1 };
+    const others = (returned.selectedOptions || [])
+        .map((o) => (d.size && String(o?.name).toLowerCase() === 'size' ? { ...o, value: d.size } : o));
+    return {
+        ...returned,
+        quantity: 1,
+        selectedOptions: others.length || !d.size ? others : [{ name: 'Size', value: d.size }],
+    };
+}
 
 /**
  * @param {string} kind  one of RETURN_COPY's keys
@@ -1483,18 +1500,18 @@ export async function sendReturnUpdate(kind, data) {
     const body = `${statusRow(copy.status(d))}
 ${returnStatusLink()}
       <tr><td bgcolor="#0a0a0a" class="bg-d c-w m-label" style="background-color:#0a0a0a;padding:57px 24px 0 24px;font-family:${FONT_SERIF};font-size:12px;letter-spacing:1.44px;color:#ffffff;">
-        RETURN SUMMARY
+        ${copy.summaryTitle || 'RETURN SUMMARY'}
       </td></tr>
 ${hairline(18, 'm-hl-label')}
       <tr><td bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:22px 24px 0 24px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-          ${itemRowsHtml([line])}
+          ${itemRowsHtml([copy.summaryLine ? copy.summaryLine(d, line) : line])}
         </table>
       </td></tr>
 ${copy.summaryTail ? copy.summaryTail(d) : ''}
 ${copy.summaryTail ? hairline(40, 'm-hl-total') : hairline(0)}
 ${labelledBlock('WHAT HAPPENS NEXT', copy.next(d))}
-${copy.extra ? copy.extra(d) : ''}
+${copy.extra ? copy.extra(d, line) : ''}
 ${hairline(58, 'm-hl-close')}`;
 
     const html = shell({

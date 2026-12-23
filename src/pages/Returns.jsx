@@ -52,7 +52,7 @@ const Returns = () => {
 
             <section className="re-section">
                 <h2 className="re-section-title">Exchanges</h2>
-                <p className="re-body">Exchanges are subject to product availability. If your requested size or item is unavailable, you may choose:</p>
+                <p className="re-body">Exchanges are for the same product in another size, subject to availability. If your requested size is unavailable, you may choose:</p>
                 <p className="re-body">– Store credit, or</p>
                 <p className="re-body">– A refund (if applicable).</p>
             </section>

@@ -461,11 +461,6 @@ export async function initDB() {
         -- What the replacement was, e.g. "Linen Shirt — M / Black", so an
         -- exchanged card says what went out rather than only its order number.
         ALTER TABLE returns ADD COLUMN IF NOT EXISTS exchange_sent TEXT;
-        -- What the customer chose on the form when exchanging for another
-        -- product: the Shopify variant to send, and its name as they saw it.
-        -- Null on requests from when the form only took this as a comment.
-        ALTER TABLE returns ADD COLUMN IF NOT EXISTS exchange_variant_id TEXT;
-        ALTER TABLE returns ADD COLUMN IF NOT EXISTS exchange_label TEXT;
 
         -- What Razorpay called the refund. It was returned to the browser and
         -- then discarded, so reconciling a disputed refund meant going

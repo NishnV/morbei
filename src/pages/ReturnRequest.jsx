@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useCustomer } from '../hooks/useCustomer';
-import { useProducts } from '../hooks/useProducts';
 import { returnsAPI, ensureBackendSession } from '../lib/api';
 import { uploadFile, MAX_FILES } from '../lib/cloudinary';
 import Seo from '../components/Seo';
@@ -27,8 +26,10 @@ const REASONS = [
 
 const RESOLUTIONS = [
     ['refund', 'REFUND'],
+    // Exchanges are the same piece in another size. "Another product" was
+    // offered once, as free text in the comments, and left a person to
+    // guess what was meant.
     ['exchange_size', 'EXCHANGE FOR ANOTHER SIZE'],
-    ['exchange_product', 'EXCHANGE FOR ANOTHER PRODUCT'],
 ];
 
 // The reasons a photograph can settle without the parcel coming back. Kept in
@@ -50,8 +51,6 @@ const itemLabel = (item) => {
     return opts ? `${item.title} — ${opts}` : item.title;
 };
 
-const variantName = (v) => (v.title && v.title !== 'Default Title' ? v.title : 'ONE SIZE');
-
 const ReturnRequest = () => {
     const { customer } = useCustomer();
 
@@ -70,13 +69,6 @@ const ReturnRequest = () => {
     const [reasons, setReasons] = useState([]);
     const [resolution, setResolution] = useState('');
     const [exchangeSize, setExchangeSize] = useState('');
-    // The product and size wanted instead, chosen here rather than described
-    // in the comments, so what is sent is exactly what was asked for.
-    const [wantedProductId, setWantedProductId] = useState('');
-    const [wantedVariantId, setWantedVariantId] = useState('');
-    const {
-        data: catalogue, loading: loadingCatalogue, error: catalogueError,
-    } = useProducts(100, { skip: resolution !== 'exchange_product', sortBy: 'name-asc' });
     // variantId -> [{size, available}] | null, where null means "asked, and
     // Shopify could not say". Cached across selections so flipping between
     // two items does not spend the returns rate limit twice on the same
@@ -179,13 +171,6 @@ const ReturnRequest = () => {
     const effectiveExchangeSize = sizeOptions
         .some((o) => o.size === exchangeSize && o.available) ? exchangeSize : '';
 
-    // Not the piece being returned: that is a size exchange. Derived, like
-    // the size above, so changing the returned product cannot leave a choice
-    // behind that is no longer offered.
-    const wantedOptions = catalogue.filter((p) => !p.variants.some((v) => v.id === form.variantId));
-    const wantedProduct = wantedOptions.find((p) => p.id === wantedProductId && p.availableForSale);
-    const wantedVariant = wantedProduct?.variants.find((v) => v.id === wantedVariantId && v.available);
-
     // Asked lazily — only once this customer actually wants a size exchange,
     // and only for the one item they picked. Resolving every line of every
     // order at lookup time would be dozens of Admin API calls against a
@@ -286,9 +271,6 @@ const ReturnRequest = () => {
         if (resolution === 'exchange_size' && !effectiveExchangeSize) {
             return setError('Please choose the size you would like instead.');
         }
-        if (resolution === 'exchange_product' && !wantedVariant) {
-            return setError('Please choose the product and size you would like instead.');
-        }
         if (mediaRequired && media.length === 0) {
             return setError('Please upload a photo or video showing the issue.');
         }
@@ -306,7 +288,6 @@ const ReturnRequest = () => {
                 details: form.details,
                 resolution,
                 exchangeSize: effectiveExchangeSize,
-                exchangeVariantId: resolution === 'exchange_product' ? wantedVariant.id : undefined,
                 comments: form.comments,
                 media,
                 declaration: true,
@@ -510,50 +491,6 @@ const ReturnRequest = () => {
                             <span className="rr-help">You ordered size {purchasedSize}.</span>
                         )}
                     </label>
-                )}
-
-                {resolution === 'exchange_product' && (
-                    <>
-                        <label className="rr-field">
-                            <span>WHICH PRODUCT WOULD YOU LIKE?*</span>
-                            <select
-                                value={wantedProduct?.id || ''}
-                                onChange={(e) => { setWantedProductId(e.target.value); setWantedVariantId(''); }}
-                                disabled={!wantedOptions.length}
-                                required
-                            >
-                                <option value="">
-                                    {loadingCatalogue && !wantedOptions.length ? 'LOADING PRODUCTS…' : 'SELECT A PRODUCT'}
-                                </option>
-                                {wantedOptions.map((p) => (
-                                    <option key={p.id} value={p.id} disabled={!p.availableForSale}>
-                                        {p.name}{p.availableForSale ? '' : ' — OUT OF STOCK'}
-                                    </option>
-                                ))}
-                            </select>
-                            {catalogueError && !wantedOptions.length && (
-                                <span className="rr-help">
-                                    We could not load our products. Please refresh the page and try again.
-                                </span>
-                            )}
-                        </label>
-                        <label className="rr-field">
-                            <span>WHICH SIZE WOULD YOU LIKE?*</span>
-                            <select
-                                value={wantedVariant?.id || ''}
-                                onChange={(e) => setWantedVariantId(e.target.value)}
-                                disabled={!wantedProduct}
-                                required
-                            >
-                                <option value="">{wantedProduct ? 'SELECT A SIZE' : 'CHOOSE A PRODUCT FIRST'}</option>
-                                {(wantedProduct?.variants || []).map((v) => (
-                                    <option key={v.id} value={v.id} disabled={!v.available}>
-                                        {variantName(v)}{v.available ? '' : ' — OUT OF STOCK'}
-                                    </option>
-                                ))}
-                            </select>
-                        </label>
-                    </>
                 )}
 
                 <label className="rr-field rr-field--area">
