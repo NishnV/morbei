@@ -343,6 +343,32 @@ export async function initDB() {
         -- order's mail goes is a fact about the order, not about the account.
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS email TEXT;
 
+        -- What was taken off and what delivery cost, as charged. Written
+        -- down because neither can be worked out later: a code can be
+        -- switched off and the price of delivery changes.
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_code TEXT;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_paise BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_paise BIGINT;
+        CREATE INDEX IF NOT EXISTS orders_discount_code ON orders (discount_code) WHERE discount_code IS NOT NULL;
+
+        -- Our own discount codes; see services/discount.js. value is a
+        -- percentage, or paise when kind is 'amount'.
+        CREATE TABLE IF NOT EXISTS discount_codes (
+            id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            code TEXT UNIQUE NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('percent', 'amount')),
+            value INTEGER NOT NULL CHECK (value > 0),
+            min_order_paise BIGINT NOT NULL DEFAULT 0,
+            max_discount_paise BIGINT,
+            ends_at TIMESTAMPTZ,
+            max_uses INTEGER,
+            once_per_customer BOOLEAN NOT NULL DEFAULT true,
+            first_order_only BOOLEAN NOT NULL DEFAULT false,
+            in_welcome_email BOOLEAN NOT NULL DEFAULT false,
+            active BOOLEAN NOT NULL DEFAULT true,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+
         -- When our own welcome email went out, and the claim that stops it
         -- going twice.
         --

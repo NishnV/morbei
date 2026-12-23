@@ -168,7 +168,9 @@ const AdminReturns = ({ token }) => {
                                         than leaving it looking like a miscalculation. */}
                                     {r.lineValuePaise && r.refundablePaise
                                         && r.lineValuePaise !== r.refundablePaise
-                                        && ` (capped — line is ${rs(r.lineValuePaise)})`}
+                                        && (r.discountCode
+                                            ? ` (after code ${r.discountCode} — listed at ${rs(r.lineValuePaise)})`
+                                            : ` (capped — line is ${rs(r.lineValuePaise)})`)}
                                 </dd>
                             </div>
                         )}

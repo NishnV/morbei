@@ -2,6 +2,7 @@ import { createDraftOrder, completeDraftOrder, getOrder, gidToNumeric } from './
 import { sendOrderConfirmation, sendFulfillmentFailureAlert } from './email.js';
 import { notifySlackError, notifySlackOrder } from './slack.js';
 import { get, run } from '../db/pg.js';
+import { orderMoney, SHIPPING_COST_RUPEES } from './order-money.js';
 
 /**
  * The new order, asked for up to three times. Its number is on every email
@@ -18,15 +19,6 @@ async function readNewOrder(shopifyOrderId) {
         }
     }
 }
-
-// The single source of truth for what a customer is charged for delivery.
-// Four places in the UI used to quote four different free-shipping thresholds
-// that no code implemented — if you change this, change the copy too:
-//   src/pages/Checkout.jsx      (delivery-footnote + option descriptions)
-//   src/pages/ProductDetail.jsx (SHIPPING accordion)
-//   src/pages/Shipping.jsx      (DOMESTIC SHIPPING section)
-//   index.html                  (meta description)
-export const SHIPPING_COST_RUPEES = { standard: 0, priority: 200 };
 
 
 /**
@@ -78,7 +70,12 @@ export async function fulfillPaidOrder(order, razorpayPaymentId) {
         // shipping still sends a ₹0 line — an explicit "Standard, free" reads
         // better on the order than no shipping line at all.
         const shippingMethodKey = order.shipping_method === 'priority' ? 'priority' : 'standard';
-        const shippingRupees = SHIPPING_COST_RUPEES[shippingMethodKey];
+        const { shippingPaise, discountPaise } = orderMoney(order);
+        // What this order was charged, not today's price: one paid for
+        // before a price change is still fulfilled after it. A test order
+        // from before shipping_paise paid a rupee, which says nothing.
+        const shippingRupees = order.is_test && order.shipping_paise == null
+            ? SHIPPING_COST_RUPEES[shippingMethodKey] : shippingPaise / 100;
 
         const draft = await createDraftOrder({
             lineItems: shopifyLineItems,
@@ -91,6 +88,17 @@ export async function fulfillPaidOrder(order, razorpayPaymentId) {
                 title: shippingMethodKey === 'priority' ? 'Priority' : 'Standard',
                 price: shippingRupees.toFixed(2),
             },
+            // The code is ours and Shopify knows nothing of it. The order it
+            // records has to total what was captured all the same.
+            ...(discountPaise > 0 ? {
+                appliedDiscount: {
+                    title: order.discount_code,
+                    description: `Discount code ${order.discount_code}`,
+                    value_type: 'fixed_amount',
+                    value: (discountPaise / 100).toFixed(2),
+                    amount: (discountPaise / 100).toFixed(2),
+                },
+            } : {}),
         });
         const completed = await completeDraftOrder(draft.draft_order.id);
         const shopifyOrderId = completed.draft_order.order_id;
@@ -146,6 +154,7 @@ export async function fulfillPaidOrder(order, razorpayPaymentId) {
             isTest: order.is_test,
             orderNumber: shopifyOrderNumber || order.id,
             totalPaise: order.total_amount,
+            discount: discountPaise > 0 ? `${order.discount_code}, ₹${discountPaise / 100} off` : null,
             customerName: `${shippingAddress.firstName || user.first_name} ${shippingAddress.lastName || user.last_name}`,
             email: user.email,
             phone: shippingAddress.phone || user.phone,

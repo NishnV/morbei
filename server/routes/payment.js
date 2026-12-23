@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import crypto from 'crypto';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, optionalAuthenticate } from '../middleware/auth.js';
 import { createRazorpayOrder, verifyPaymentSignature, fetchPayment } from '../services/razorpay.js';
 import { getVariant, gidToNumeric } from '../services/shopify-admin.js';
-import { fulfillPaidOrder, SHIPPING_COST_RUPEES } from '../services/fulfillment.js';
+import { fulfillPaidOrder } from '../services/fulfillment.js';
+import { SHIPPING_COST_RUPEES, itemsPaiseOf } from '../services/order-money.js';
+import { checkCode, labelOf } from '../services/discount.js';
 import { notifySlackError } from '../services/slack.js';
-import { get, run } from '../db/pg.js';
+import { get, run, withTransaction } from '../db/pg.js';
 
 const router = Router();
 
@@ -124,6 +126,40 @@ function mayPlaceTestOrder(user) {
     return Boolean(email) && TEST_ORDER_EMAILS.includes(email);
 }
 
+/**
+ * What a code would take off this bag, for the checkout page to show.
+ *
+ * Works signed out, because a guest has no session until they pay. Prices
+ * come from Shopify here too. Nothing is reserved and nothing is promised:
+ * create-order asks every question again, with the customer known.
+ */
+router.post('/discount', optionalAuthenticate, async (req, res) => {
+    try {
+        const lines = req.body?.cartLines;
+        if (!Array.isArray(lines) || lines.length === 0 || lines.length > MAX_CART_LINES) {
+            return res.status(400).json({ error: 'Your bag is empty.' });
+        }
+        const priced = await Promise.all(lines.map(async (line) => {
+            const id = gidToNumeric(String(line?.variantId || ''));
+            const quantity = Number(line?.quantity);
+            if (!id || !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY_PER_LINE) {
+                throw Object.assign(new Error('Invalid cart line'), { statusCode: 400 });
+            }
+            return { price: parseFloat((await getVariant(id)).price), quantity };
+        }));
+        const found = await checkCode({
+            code: req.body.code, itemsPaise: itemsPaiseOf(priced), userId: req.user?.id || null,
+        });
+        if (found.error) return res.status(400).json({ error: found.error });
+        res.json({ code: found.row.code, label: labelOf(found.row), discountRupees: found.discountPaise / 100 });
+    } catch (err) {
+        if (!err.statusCode) console.error('discount check failed:', err.message);
+        res.status(err.statusCode || 502).json({
+            error: err.statusCode ? err.message : 'We could not check that code. Please try again.',
+        });
+    }
+});
+
 router.post('/create-order', authenticate, async (req, res) => {
     try {
         const { cartLines, shippingAddress, shippingMethod } = req.body;
@@ -202,11 +238,7 @@ router.post('/create-order', authenticate, async (req, res) => {
         // NOTE: pricedLines[].price stays in RUPEES — it is persisted in
         // orders.items and rendered by the emails and order pages. Changing that
         // shape would make every existing order row display 100x too high.
-        const itemsPaise = pricedLines.reduce(
-            (sum, l) => sum + Math.round(l.price * 100) * l.quantity,
-            0
-        );
-        const realTotalPaise = itemsPaise + shippingCost * 100;
+        const itemsPaise = itemsPaiseOf(pricedLines);
 
         // Everything above this line is untouched by test mode on purpose: a
         // test order that skipped the stock check or the Shopify re-pricing
@@ -214,21 +246,41 @@ router.post('/create-order', authenticate, async (req, res) => {
         // customer is charged changes, and only for an allowlisted account
         // that asked for it.
         const isTest = req.body.testOrder === true && mayPlaceTestOrder(req.user);
-        const totalPaise = isTest ? TEST_ORDER_PAISE : realTotalPaise;
-        if (isTest) {
-            console.log(`Test order for ${req.user.email}: ₹${realTotalPaise / 100} charged as ₹1`);
-        }
 
-        // Save pending order in DB with server-verified prices
-        const inserted = await get(
-            `INSERT INTO orders (user_id, total_amount, shipping_method, shipping_address, items, status, is_test,
-                                 guest_session_id)
-             VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7) RETURNING id`,
-            // Null for a signed-in customer. For a guest this is what later
-            // limits their session to the orders it actually placed.
-            [req.user.id, totalPaise, method, JSON.stringify(shippingAddress), JSON.stringify(pricedLines), isTest,
-             req.user.gsid || null]
-        );
+        // Save pending order in DB with server-verified prices, and the
+        // discount decided in the same transaction. The code's row is locked
+        // from the check to the insert, so two people cannot both be sold the
+        // last use of it. Once the order exists its price is settled: a code
+        // that runs out while someone is paying is still honoured for them.
+        let totalPaise;
+        const inserted = await withTransaction(async (db) => {
+            const query = (text, params) => db.query(text, params);
+            let discount = null;
+            if (req.body.discountCode) {
+                discount = await checkCode({
+                    code: req.body.discountCode, itemsPaise, userId: req.user.id, query, lock: true,
+                });
+                if (discount.error) {
+                    throw Object.assign(new Error(discount.error), { statusCode: 409, discountRejected: true });
+                }
+            }
+            const discountPaise = discount?.discountPaise || 0;
+            const realTotalPaise = itemsPaise - discountPaise + shippingCost * 100;
+            totalPaise = isTest ? TEST_ORDER_PAISE : realTotalPaise;
+            if (isTest) {
+                console.log(`Test order for ${req.user.email}: ₹${realTotalPaise / 100} charged as ₹1`);
+            }
+            return (await query(
+                `INSERT INTO orders (user_id, total_amount, shipping_method, shipping_address, items, status, is_test,
+                                     guest_session_id, discount_code, discount_paise, shipping_paise)
+                 VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10) RETURNING id`,
+                // guest_session_id is null for a signed-in customer. For a
+                // guest it is what later limits their session to the orders
+                // it actually placed.
+                [req.user.id, totalPaise, method, JSON.stringify(shippingAddress), JSON.stringify(pricedLines), isTest,
+                 req.user.gsid || null, discount?.row.code || null, discountPaise, shippingCost * 100]
+            )).rows[0];
+        });
 
         const receipt = `order_${inserted.id}`;
         const razorpayOrder = await createRazorpayOrder(totalPaise, 'INR', receipt);
@@ -253,6 +305,9 @@ router.post('/create-order', authenticate, async (req, res) => {
             // Lets the checkout name the specific lines to fix instead of
             // sending the customer back to the bag to guess.
             ...(err.outOfStock ? { outOfStock: err.outOfStock } : {}),
+            // The page takes the code off and shows the full price, rather
+            // than leaving a total on screen that nobody will be charged.
+            ...(err.discountRejected ? { discountRejected: true } : {}),
         });
     }
 });

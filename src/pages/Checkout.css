@@ -78,6 +78,33 @@
     font-size: 0.75rem;
 }
 
+.pay-summary, .pay-code { width: 100%; max-width: 320px; }
+.pay-code { display: flex; gap: 0.75rem; align-items: stretch; margin: 0 0 1.25rem; }
+.pay-code .checkout-input-v3 { flex: 1; min-width: 0; margin: 0; text-transform: uppercase; }
+.pay-code-btn {
+    background: none;
+    border: 0.5px solid rgba(255, 255, 255, 0.5);
+    color: #fff;
+    font-family: inherit;
+    font-size: 0.65rem;
+    letter-spacing: 0.15em;
+    padding: 0 1.4rem;
+    cursor: pointer;
+}
+.pay-code-btn:disabled { opacity: 0.4; cursor: default; }
+.pay-code-remove {
+    background: none;
+    border: none;
+    color: rgba(255, 255, 255, 0.7);
+    font: inherit;
+    letter-spacing: inherit;
+    text-decoration: underline;
+    margin-left: 0.6rem;
+    padding: 0;
+    cursor: pointer;
+}
+.pay-code-err { color: #ff4444; font-size: 0.65rem; letter-spacing: 0.08em; line-height: 1.6; margin: -0.4rem 0 1.25rem; max-width: 320px; text-align: center; text-transform: none; }
+
 .checkout-total-info {
     font-size: 0.85rem;
     letter-spacing: 0.15em;

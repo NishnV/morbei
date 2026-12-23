@@ -11,7 +11,7 @@ import { adminAPI } from '../lib/api';
  * like the issue before it.
  *
  * The preview on the right is the server's render, the same HTML that is
- * sent. Products, prices and the discount are read from Shopify for it, so
+ * sent. Products and prices are read from Shopify for it, and the discount from our own codes, so
  * what it shows is what a subscriber gets.
  *
  * Sending is two steps on purpose: a test to yourself of the exact version
@@ -34,6 +34,21 @@ const TEMPLATES = [
             body: 'Our newest pieces are here — made for the way you actually dress, from the first coffee to the last plan of the night.\n\n**Take a look before they are gone.**',
             productsTitle: 'NEW IN',
             ctaLabel: 'SHOP NEW ARRIVALS',
+            ctaLink: '/shop/all',
+        },
+    },
+    {
+        key: 'offer',
+        label: 'OFFER',
+        content: {
+            subject: 'A little something for you',
+            preheader: 'For a limited time, on us.',
+            heading: 'A LITTLE SOMETHING FOR YOU',
+            intro: 'FOR A LIMITED TIME',
+            body: 'As one of the first to hear from us, here is a little something on your next piece.\n\n**Use the code below at checkout.**',
+            discountNote: 'Applied at checkout',
+            productsTitle: 'PICKED FOR YOU',
+            ctaLabel: 'SHOP NOW',
             ctaLink: '/shop/all',
         },
     },
@@ -351,13 +366,8 @@ const Editor = ({ token, id, onClose }) => {
                             <textarea className="ret-note nl-textarea" value={content.body || ''} onChange={set('body')} rows={8} maxLength={5000} />
                         </Field>
 
-                        {/* Checkout cannot apply a code (CODES_WORK_AT_CHECKOUT in
-                            server/services/discount.js), so none is asked for. The
-                            box stays only on a draft that already has one, so it
-                            can be cleared. */}
-                        {(content.discountCode || preview?.discount) && (<>
                         <h2 className="dash-subtitle">DISCOUNT</h2>
-                        <Field label="CODE" hint="Customers cannot use codes on the website yet. Clear this to send.">
+                        <Field label="CODE" hint="Optional. Make the code in the DISCOUNTS tab first — it is checked again before anything is sent.">
                             <input className="ret-note" value={content.discountCode || ''} onChange={set('discountCode')} maxLength={40} />
                         </Field>
                         {content.discountCode && preview?.discount && (
@@ -365,7 +375,6 @@ const Editor = ({ token, id, onClose }) => {
                                 {preview.discount.endsAt ? `, UNTIL ${new Date(preview.discount.endsAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }).toUpperCase()}` : ', NO END DATE'}</p>
                         )}
                         <Field label="NOTE UNDER THE CODE"><input className="ret-note" value={content.discountNote || ''} onChange={set('discountNote')} maxLength={100} /></Field>
-                        </>)}
 
                         <h2 className="dash-subtitle">PRODUCTS ({products.length} / 6)</h2>
                         <Field label="TITLE ABOVE THEM"><input className="ret-note" value={content.productsTitle || ''} onChange={set('productsTitle')} maxLength={40} /></Field>

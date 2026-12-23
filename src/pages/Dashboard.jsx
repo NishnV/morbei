@@ -3,6 +3,8 @@ import AdminReturns from './AdminReturns';
 import AdminOrders from './AdminOrders';
 import AdminFeedback from './AdminFeedback';
 import AdminNewsletter from './AdminNewsletter';
+import AdminDiscounts from './AdminDiscounts';
+import AdminPasswords from './AdminPasswords';
 import { adminAPI } from '../lib/api';
 import './Dashboard.css';
 
@@ -110,7 +112,7 @@ const Dashboard = () => {
             <div className="dash-head">
                 <h1 className="dash-title">{view.toUpperCase()}</h1>
                 <div className="dash-range">
-                    {['funnel', 'returns', 'orders', 'feedback', 'newsletter'].map((v) => (
+                    {['funnel', 'returns', 'orders', 'feedback', 'newsletter', 'discounts', 'passwords'].map((v) => (
                         <button
                             key={v}
                             className={`dash-range-btn${view === v ? ' is-active' : ''}`}
@@ -131,6 +133,8 @@ const Dashboard = () => {
             {view === 'orders' && <AdminOrders token={token} />}
             {view === 'feedback' && <AdminFeedback token={token} />}
             {view === 'newsletter' && <AdminNewsletter token={token} />}
+            {view === 'discounts' && <AdminDiscounts token={token} />}
+            {view === 'passwords' && <AdminPasswords token={token} />}
 
             {view === 'funnel' && loading && <p className="dash-note">LOADING…</p>}
             {/* Scoped to the funnel: this holds the funnel's error, and the

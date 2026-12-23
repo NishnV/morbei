@@ -23,7 +23,9 @@ import { useCustomer } from './useCustomer';
 
 /** Rebuild what the confirmation page expects from a stored order. */
 export function confirmationFromOrder(order) {
-    const shippingCost = order.shippingMethod === 'priority' ? 200 : 0;
+    // As charged, from the server. The price of delivery has changed before.
+    const shippingCost = order.shippingAmount || 0;
+    const discount = order.discountAmount || 0;
     return {
         orderId: order.id,
         orderNumber: order.orderNumber,
@@ -33,7 +35,9 @@ export function confirmationFromOrder(order) {
         deliveryMethod: order.shippingMethod,
         shippingCost,
         total: order.totalAmount,
-        subtotal: order.totalAmount - shippingCost,
+        discountCode: order.discountCode,
+        discount,
+        subtotal: order.totalAmount - shippingCost + discount,
         recovered: true,
     };
 }

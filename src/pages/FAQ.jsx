@@ -1,24 +1,14 @@
 import React, { useMemo, useState } from 'react';
+import { DELIVERY_OPTIONS } from '../data/delivery';
 import './SupportPage.css';
 
 /**
  * FAQ.
  *
- * Answers are the brand's own approved wording, used verbatim. They are not
- * derived from src/data/delivery.js, and two of them currently disagree with
- * it — deliberately, because this copy is the policy and the code is what has
- * drifted:
- *
- *   - Shipping time. This says 3-5 / 4-8 / 5-10 business days by region, which
- *     matches the Shipping policy page. delivery.js still offers STANDARD as
- *     7-14 business days, and that is what checkout shows.
- *   - Shipping cost. This says standard shipping is free at Rs. 9,900 and
- *     charged below it. delivery.js sets standard to priceRupees: 0 with no
- *     threshold, and SHIPPING_COST_RUPEES in server/routes/payment.js is what
- *     the customer is actually charged — so today nobody is charged.
- *
- * Fixing that means changing the money path, so it is not done here. Until it
- * is, this page states the intended policy and checkout does something else.
+ * Answers are the brand's own approved wording, used verbatim. One still
+ * disagrees with src/data/delivery.js: shipping time here is 3-5 / 4-8 / 5-10
+ * business days by region, as on the Shipping policy page, while checkout
+ * offers STANDARD as 7-14 business days and PRIORITY as 3-5.
  */
 
 const FAQS = [
@@ -31,10 +21,8 @@ const FAQS = [
     },
     {
         question: 'HOW MUCH DOES SHIPPING COST?',
-        answer: 'We offer complimentary standard shipping on all domestic orders with a purchase '
-            + 'value of \u20b99,900 or above. Orders below the free shipping threshold will incur a '
-            + 'shipping charge, which will be calculated and displayed during checkout before '
-            + 'payment is completed.',
+        answer: `Standard shipping is free on every order within India. If you would like your order sooner, `
+            + `choose Priority delivery at checkout for \u20b9${DELIVERY_OPTIONS.priority.priceRupees}.`,
     },
     {
         question: 'CAN I RETURN OR EXCHANGE MY ORDER?',

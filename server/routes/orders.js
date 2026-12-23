@@ -3,6 +3,7 @@ import { authenticate } from '../middleware/auth.js';
 import { get, all, run } from '../db/pg.js';
 import { getCachedTracking } from '../services/order-tracking.js';
 import { notifySlackError } from '../services/slack.js';
+import { orderMoney } from '../services/order-money.js';
 
 const router = Router();
 
@@ -12,6 +13,9 @@ function serializeOrder(o) {
         orderNumber: o.shopify_order_number ? Number(o.shopify_order_number) : null,
         status: o.status,
         totalAmount: Number(o.total_amount) / 100,
+        discountCode: o.discount_code,
+        discountAmount: Number(o.discount_paise || 0) / 100,
+        shippingAmount: orderMoney(o).shippingPaise / 100,
         shippingMethod: o.shipping_method,
         shippingAddress: JSON.parse(o.shipping_address || '{}'),
         items: JSON.parse(o.items || '[]'),

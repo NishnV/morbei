@@ -19,7 +19,9 @@ import { resumeInterruptedSends } from './services/newsletter.js';
 import wishlistRoutes from './routes/wishlist.js';
 import { notifySlackError } from './services/slack.js';
 import { startReconciler } from './services/reconcile.js';
-import { checkWelcomeOffer, welcomeOffer } from './services/discount.js';
+import { welcomeOffer } from './services/discount.js';
+import discountsAdminRoutes from './routes/discounts-admin.js';
+import passwordsAdminRoutes from './routes/passwords-admin.js';
 import { adminToken, tokenStatus } from './services/shopify-token.js';
 import { SHOPIFY_API_VERSION } from './services/shopify-version.js';
 import { verifyMail, mailTarget } from './services/mailer.js';
@@ -185,6 +187,12 @@ app.use('/api/auth/password-reset/request', rateLimit({
 }));
 app.use('/api/contact', contactLimiter);
 app.use('/api/payment/create-order', checkoutLimiter);
+// Answers yes or no to a guessed word, so guessing must not be cheap. Only
+// wrong codes count: checkout asks again about a good one as the bag changes.
+app.use('/api/payment/discount', rateLimit({
+    windowMs: 15 * 60 * 1000, max: 30, skipSuccessfulRequests: true,
+    standardHeaders: true, legacyHeaders: false, message: { error: 'Too many tries. Please wait a few minutes.' },
+}));
 // Generous: a real session fires a handful of these, and Indian carrier NAT
 // puts many shoppers on one address. Bounded so an open endpoint cannot be
 // used to fill the table.
@@ -231,6 +239,8 @@ app.use('/api/dashboard', rateLimit({
     message: limitMsg,
 }));
 app.use('/api/dashboard/newsletter', newsletterAdminRoutes);
+app.use('/api/dashboard/discounts', discountsAdminRoutes);
+app.use('/api/dashboard/passwords', passwordsAdminRoutes);
 app.use('/api/dashboard', adminRoutes);
 app.use('/api/newsletter', rateLimit({ windowMs: 15 * 60 * 1000, max: 600, standardHeaders: true, legacyHeaders: false, message: limitMsg }));
 app.use('/api/newsletter', newsletterRoutes);
@@ -252,10 +262,7 @@ app.get('/api/health/ready', async (_req, res) => {
     // otherwise only visible in the boot log. Status, never the code itself:
     // this endpoint is public, and a discount code published on it is a
     // discount code anyone can find without ever opening an email.
-    let welcomeDiscount = 'off';
-    if (process.env.WELCOME_DISCOUNT_CODE?.trim()) {
-      welcomeDiscount = (await welcomeOffer()) ? 'active' : 'misconfigured';
-    }
+    const welcomeDiscount = (await welcomeOffer()) ? 'active' : 'off';
     // Shopify is as load-bearing as Postgres here — checkout prices every
     // cart against the Admin API — and its credential expires daily on this
     // app. A readiness check that says 'ok' while that is dead is the check
@@ -301,15 +308,6 @@ initDB()
       console.error(`Mail unusable (${mailTarget}): ${err.message}`);
       notifySlackError(`Mail unusable at boot (${mailTarget})`, err).catch(() => {});
     });
-    // Say what the welcome email is actually going to promise. The first
-    // draft of it offered a discount code that did not exist in the shop,
-    // and nothing anywhere would have said so — an email template is always
-    // confident. Non-blocking, and the send path re-checks anyway; this is
-    // so a misconfiguration is visible at deploy rather than discovered by
-    // a customer typing a dead code at checkout.
-    checkWelcomeOffer().catch((err) =>
-      console.error('Welcome discount check failed:', err.message));
-
     // Safety net below the webhook: recovers orders where money was captured
     // but fulfilment never completed. Runs shortly after boot, then hourly.
     startReconciler();

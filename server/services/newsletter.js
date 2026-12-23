@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { get, all, run } from '../db/pg.js';
 import { deliver, deliverBatch, BATCH_SIZE } from './mailer.js';
 import { renderNewsletter, NEWSLETTER_SENDER, siteLink } from './email.js';
-import { describeDiscountCode, CODES_WORK_AT_CHECKOUT } from './discount.js';
+import { describeDiscountCode } from './discount.js';
 import { productsByIds, listMarketingConsent } from './shopify-admin.js';
 import { unsubscribeUrl, oneClickUrl } from './unsubscribe.js';
 import { notifySlackError, notifySlackNotice } from './slack.js';
@@ -13,7 +13,8 @@ import { notifySlackError, notifySlackNotice } from './slack.js';
  *
  * The rules that matter:
  *
- *   - Products, prices and the discount are read from Shopify when the email
+ *   - Products and prices are read from Shopify, and the discount from our own
+ *     codes, when the email
  *     is rendered, never trusted from the saved draft. A code that does not
  *     work at the till, or a product that is no longer for sale, stops the
  *     send rather than going out.
@@ -86,9 +87,9 @@ export async function resolveContent(content) {
 
     // The wording makes the same promise as the code box, and outlives it:
     // clear the code and "use the code below at checkout" is still there.
-    if (!CODES_WORK_AT_CHECKOUT
+    if (!c.discountCode
         && /\b(use|enter|apply|with)\b[^.!?\n]{0,40}\bcode\b/i.test([c.subject, c.preheader, c.heading, c.intro, c.body].join('\n'))) {
-        errors.push('The text tells people to use a code, but the website checkout has no place to enter one yet. Remove that line.');
+        errors.push('The text tells people to use a code, but no discount code is added. Add one below, or change that line.');
     }
 
     let discount = null;
@@ -105,7 +106,7 @@ export async function resolveContent(content) {
             }
         } catch (err) {
             console.error('newsletter discount check failed:', err.message);
-            errors.push('Could not check the discount code with Shopify — try again in a moment.');
+            errors.push('Could not check the discount code — try again in a moment.');
         }
     }
 

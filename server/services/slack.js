@@ -136,9 +136,9 @@ const ORDER_WEBHOOK_URL = process.env.ORDERS_SLACK_WEBHOOK_URL || CONTACT_WEBHOO
  * Everything needed to start packing is in here, so a straightforward order
  * needs no other screen.
  */
-export async function notifySlackOrder({ orderNumber, totalPaise, customerName, email, phone, items, address, isTest }) {
+export async function notifySlackOrder({ orderNumber, totalPaise, discount, customerName, email, phone, items, address, isTest }) {
     const lines = [
-        `*Total:* \u20b9${(Number(totalPaise || 0) / 100).toLocaleString('en-IN')}`,
+        `*Total:* \u20b9${(Number(totalPaise || 0) / 100).toLocaleString('en-IN')}${discount ? ` (code ${slackEscape(discount)})` : ''}`,
         `*Customer:* ${slackEscape(customerName)}`,
         `*Email:* ${slackEscape(email)}`,
         phone ? `*Phone:* ${slackEscape(phone)}` : null,

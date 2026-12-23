@@ -12,6 +12,7 @@ import { domainAcceptsMail } from '../services/email-domain.js';
 import { notifySlackError, notifySlackNotice } from '../services/slack.js';
 import { sendReturnUpdate, sendDeliveryNotice, sendShipmentNotice } from '../services/email.js';
 import { funnelSummary } from './events.js';
+import { paidForLine } from '../services/order-money.js';
 
 // Shape only. domainAcceptsMail does the part that matters.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -51,6 +52,7 @@ router.get('/orders', async (req, res) => {
                     o.items, o.shipping_address, o.shipping_method, o.delivered_at, o.created_at,
                     o.is_test, o.shipped_email_at, o.shopify_order_missing_at,
                     o.razorpay_payment_id, o.replacement_for_order_id,
+                    o.discount_code, o.discount_paise,
                     COALESCE(o.email, u.email) AS recipient,
                     (o.email IS NOT NULL) AS email_corrected
                FROM orders o
@@ -103,6 +105,8 @@ router.get('/orders', async (req, res) => {
                     orderNumber: o.shopify_order_number ? Number(o.shopify_order_number) : null,
                     status: o.status,
                     totalPaise: Number(o.total_amount),
+                    discountCode: o.discount_code,
+                    discountPaise: Number(o.discount_paise || 0),
                     customer: [addr.firstName, addr.lastName].filter(Boolean).join(' ') || null,
                     // Where mail for this order actually goes.
                     email: o.recipient || null,
@@ -568,6 +572,8 @@ function orderedSizeFor(itemsJson, variantId) {
  *
  * Refusing was the wrong shape for the rule. The rule is never to send back
  * more than came in, which is a cap, not a veto.
+ *
+ * Less its share of a discount code, so what goes back is what was paid.
  */
 function itemAmountPaise(order, variantId, alreadyRefundedPaise = 0) {
     let items = [];
@@ -575,8 +581,8 @@ function itemAmountPaise(order, variantId, alreadyRefundedPaise = 0) {
     const line = items.find((i) => i.variantId === variantId);
     if (!line || !Number.isFinite(Number(line.price))) return null;
 
-    const lineValue = Math.round(Number(line.price) * (line.quantity || 1) * 100);
-    if (lineValue <= 0) return null;
+    const lineValue = paidForLine(order, line);
+    if (!lineValue) return null;
 
     const remaining = Number(order.total_amount) - Number(alreadyRefundedPaise || 0);
     if (remaining <= 0) return null;
@@ -657,6 +663,7 @@ router.get('/returns', async (req, res) => {
         const status = STATUSES.includes(req.query.status) ? req.query.status : null;
         const rows = await all(
             `SELECT r.*, o.total_amount, o.items AS order_items, o.razorpay_payment_id, o.delivered_at,
+                    o.discount_code, o.discount_paise,
                     COALESCE((SELECT SUM(r2.refund_amount_paise) FROM returns r2
                                WHERE r2.order_id = r.order_id AND r2.status = 'refunded'), 0)
                       AS order_refunded_paise
@@ -698,7 +705,7 @@ router.get('/returns', async (req, res) => {
                 // Shown next to the button, so the amount is known before the
                 // refund is pressed rather than discovered afterwards.
                 refundablePaise: r.order_id ? itemAmountPaise(
-                    { items: r.order_items, total_amount: r.total_amount },
+                    { items: r.order_items, total_amount: r.total_amount, discount_paise: r.discount_paise },
                     r.variant_id,
                     Number(r.order_refunded_paise || 0)
                 ) : null,
@@ -706,6 +713,8 @@ router.get('/returns', async (req, res) => {
                 // than a mistake.
                 lineValuePaise: r.order_id ? lineValuePaise(r.order_items, r.variant_id) : null,
                 exchangeSent: r.exchange_sent,
+                // Why a refund is less than the line's price.
+                discountCode: r.discount_code,
                 refundedPaise: r.refund_amount_paise ? Number(r.refund_amount_paise) : null,
                 refundId: r.refund_id,
                 // Null means Shopify was never told — the refund and the

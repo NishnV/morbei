@@ -1,4 +1,5 @@
 import React from 'react';
+import { DELIVERY_OPTIONS } from '../data/delivery';
 import './Shipping.css';
 
 const Shipping = () => {
@@ -58,12 +59,11 @@ const Shipping = () => {
             <section className="sp-section">
                 <h2 className="sp-section-title">How much does shipping cost?</h2>
                 <p className="sp-body">
-                    We offer complimentary standard shipping on all domestic orders with a
-                    purchase value of ₹9,900 or above.
+                    Standard shipping is free on every order within India.
                 </p>
                 <p className="sp-body">
-                    Orders below the free shipping threshold will incur a shipping charge, which
-                    will be calculated and displayed during checkout before payment is completed.
+                    If you would like your order sooner, choose Priority delivery at checkout
+                    for ₹{DELIVERY_OPTIONS.priority.priceRupees}.
                 </p>
             </section>
 

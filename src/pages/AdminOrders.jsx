@@ -236,6 +236,7 @@ const AdminOrders = ({ token }) => {
                                 )}
                             </dd>
                         </div>
+                        {o.discountCode && <div><dt>DISCOUNT</dt><dd>{o.discountCode} · RS. {(o.discountPaise / 100).toLocaleString('en-IN')} OFF</dd></div>}
                         {o.phone && <div><dt>PHONE</dt><dd>{o.phone}</dd></div>}
                         {o.address && <div><dt>SHIP TO</dt><dd>{o.address}</dd></div>}
                         <div><dt>PLACED</dt><dd>{date(o.createdAt)}</dd></div>

@@ -8,7 +8,7 @@
 // 7-14 day estimate shown even when the customer paid for 3-5 day priority.
 //
 // Anything customer-facing about delivery reads from here.
-// `priceRupees` must match SHIPPING_COST_RUPEES in server/routes/payment.js —
+// `priceRupees` must match SHIPPING_COST_RUPEES in server/services/order-money.js —
 // that constant is what the customer is actually charged.
 
 export const DELIVERY_OPTIONS = {
@@ -25,8 +25,8 @@ export const DELIVERY_OPTIONS = {
         label: 'PRIORITY',
         minDays: 3,
         maxDays: 5,
-        priceRupees: 200,
-        priceLabel: 'RS. 200',
+        priceRupees: 350,
+        priceLabel: 'RS. 350',
     },
 };
 

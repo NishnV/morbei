@@ -178,6 +178,14 @@ const Checkout = () => {
     }, [cart]);
     const [deliveryMethod, setDeliveryMethod] = useState('standard');
     const [paying, setPaying] = useState(false);
+
+    // A discount code: what was typed, and what the server said it takes off
+    // this bag. The figure is always the server's; create-order works it out
+    // again, and the total check in handlePayment catches any difference.
+    const [codeInput, setCodeInput] = useState('');
+    const [discount, setDiscount] = useState(null);   // { code, label, discountRupees, bag }
+    const [codeError, setCodeError] = useState('');
+    const [codeBusy, setCodeBusy] = useState(false);
     const [validationError, setValidationError] = useState('');
     const [paymentError, setPaymentError] = useState('');
     // True while we're waiting on the webhook after a failed verification.
@@ -428,6 +436,31 @@ const Checkout = () => {
         }
     };
 
+    // The bag the code was worked out for. If it changes, so does the answer.
+    const bagKey = lines.map((l) => `${l.merchandise?.id}x${l.quantity}`).join('|');
+    const applied = discount && discount.bag === bagKey ? discount : null;
+
+    const applyCode = async (raw) => {
+        const code = String(raw || '').trim();
+        if (!code || codeBusy) return;
+        setCodeBusy(true);
+        setCodeError('');
+        try {
+            const r = await paymentAPI.checkDiscount(code, lines.map((l) => ({
+                variantId: l.merchandise?.id, quantity: l.quantity,
+            })));
+            setDiscount({ ...r, bag: bagKey });
+            setCodeInput('');
+        } catch (err) {
+            setDiscount(null);
+            setCodeError(err.message || 'We could not check that code. Please try again.');
+        } finally {
+            setCodeBusy(false);
+        }
+    };
+
+    const removeCode = () => { setDiscount(null); setCodeError(''); };
+
     const handlePayment = async () => {
         // Last line of defense — the payment step can be deep-linked, so never
         // take money against a form that was never actually filled in.
@@ -463,6 +496,7 @@ const Checkout = () => {
                 cartLines,
                 shippingAddress: form,
                 shippingMethod: deliveryMethod,
+                discountCode: applied?.code,
                 // Asking is not the same as being allowed. The server honours
                 // this only for an allowlisted account and reports back what it
                 // decided; nothing here can make an order cheap on its own.
@@ -519,7 +553,9 @@ const Checkout = () => {
                 amount: orderData.amount,
                 currency: orderData.currency,
                 name: 'MORBEI',
-                description: `Order #${orderData.orderId}`,
+                // No number: the one in hand here is our own row id, and the
+                // order number Shopify gives does not exist until it is paid.
+                description: 'Your MORBEI order',
                 order_id: orderData.razorpayOrderId,
                 prefill: {
                     name: `${form.firstName} ${form.lastName}`,
@@ -536,7 +572,9 @@ const Checkout = () => {
                         items: cartLines,
                         shippingAddress: form,
                         deliveryMethod,
-                        subtotal: Math.round(orderData.amount / 100) - shippingCost,
+                        subtotal: Math.round(orderData.amount / 100) - shippingCost + discountRupees,
+                        discountCode: applied?.code,
+                        discount: discountRupees,
                         shippingCost,
                         total: Math.round(orderData.amount / 100),
                     };
@@ -623,6 +661,12 @@ const Checkout = () => {
                         })
                         .join(' · ') + ' · PLEASE UPDATE YOUR BAG'
                 );
+            } else if (err.data?.discountRejected) {
+                // Refused now that the server knows who is paying: used
+                // before, say, or not a first order. The code comes off, the
+                // full price shows, and pressing PAY again is their choice.
+                setDiscount(null);
+                setCodeError(`${err.message} It has been removed and your total updated.`);
             } else {
                 setPaymentError(err.message || 'SOMETHING WENT WRONG. PLEASE TRY AGAIN.');
             }
@@ -648,12 +692,13 @@ const Checkout = () => {
 
     const delivery = getDeliveryOption(deliveryMethod);
     // What the customer will actually be charged. The pay button used to show
-    // the bag total, so anyone choosing PRIORITY was quoted a figure ₹200
+    // the bag total, so anyone choosing PRIORITY was quoted a figure
     // below what Razorpay then asked for. getDeliveryOption and the server's
     // SHIPPING_COST_RUPEES are documented as having to agree, and the assert
     // in handlePayment is what catches it if they ever stop.
     const shippingRupees = delivery.priceRupees || 0;
-    const grandTotalRupees = itemsTotalRupees + shippingRupees;
+    const discountRupees = applied?.discountRupees || 0;
+    const grandTotalRupees = itemsTotalRupees - discountRupees + shippingRupees;
     // formatPrice takes a Shopify MoneyV2 object, not a number. Handed a
     // string it reads `.amount` off it, finds nothing, and returns '' — so
     // TOTAL and SHIPPING rendered as empty space on the payment step while
@@ -849,7 +894,7 @@ const Checkout = () => {
                                                         <span className="option-price">{DELIVERY_OPTIONS.priority.priceLabel}</span>
                                                     </div>
                                                 </div>
-                                                {/* Must match SHIPPING_COST_RUPEES in server/routes/payment.js —
+                                                {/* Must match SHIPPING_COST_RUPEES in server/services/order-money.js —
                                                     that constant is what the customer is actually charged. */}
                                                 <p className="delivery-footnote">*free standard delivery on all orders</p>
                                             </div>
@@ -867,7 +912,7 @@ const Checkout = () => {
                                                 </div>
                                                 <div className="razorpay-payment-block">
                                                     {/* The payment step showed no figures at all, so a
-                                                        shopper on PRIORITY met the ₹200 for the first
+                                                        shopper on PRIORITY met the charge for the first
                                                         time inside Razorpay. Spell it out before the
                                                         gateway, not during it. */}
                                                     <dl className="pay-summary">
@@ -875,6 +920,15 @@ const Checkout = () => {
                                                             <dt>SUBTOTAL</dt>
                                                             <dd>{subtotalFormatted}</dd>
                                                         </div>
+                                                        {applied && (
+                                                            <div>
+                                                                <dt>
+                                                                    DISCOUNT ({applied.code})
+                                                                    <button type="button" className="pay-code-remove" onClick={removeCode} disabled={paying}>REMOVE</button>
+                                                                </dt>
+                                                                <dd>− {formatPrice(money(discountRupees))}</dd>
+                                                            </div>
+                                                        )}
                                                         <div>
                                                             <dt>SHIPPING</dt>
                                                             <dd>{shippingRupees > 0 ? formatPrice(money(shippingRupees)) : 'FREE'}</dd>
@@ -884,6 +938,30 @@ const Checkout = () => {
                                                             <dd>{totalFormatted}</dd>
                                                         </div>
                                                     </dl>
+                                                    {/* Not a <form>: this sits beside the pay button, and
+                                                        Enter here must check the code and nothing else. */}
+                                                    {!applied && !verifyFor && (
+                                                        <div className="pay-code">
+                                                            <label className="visually-hidden" htmlFor="co-discount">Discount code</label>
+                                                            <input
+                                                                id="co-discount"
+                                                                className="checkout-input-v3"
+                                                                value={codeInput}
+                                                                onChange={(e) => { setCodeInput(e.target.value.toUpperCase()); setCodeError(''); }}
+                                                                onKeyDown={(e) => { if (e.key === 'Enter') applyCode(codeInput); }}
+                                                                placeholder="DISCOUNT CODE"
+                                                                autoComplete="off"
+                                                                autoCapitalize="characters"
+                                                                spellCheck={false}
+                                                                maxLength={24}
+                                                                disabled={paying}
+                                                            />
+                                                            <button type="button" className="pay-code-btn" onClick={() => applyCode(codeInput)} disabled={codeBusy || paying || !codeInput.trim()}>
+                                                                {codeBusy ? 'CHECKING…' : 'APPLY'}
+                                                            </button>
+                                                        </div>
+                                                    )}
+                                                    {codeError && <p className="pay-code-err" role="alert">{codeError}</p>}
                                                     {/* Hidden, not merely disabled, while a code is
                                                         outstanding: a payment button on screen is the
                                                         thing a customer will press, and pressing it

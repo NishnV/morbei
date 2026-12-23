@@ -280,6 +280,9 @@ export const authAPI = {
 // Payment
 export const paymentAPI = {
     createOrder: (body) => apiFetch('/payment/create-order', { method: 'POST', body: JSON.stringify(body) }),
+    // { code, label, discountRupees }, or a 400 saying why not.
+    checkDiscount: (code, cartLines) =>
+        apiFetch('/payment/discount', { method: 'POST', body: JSON.stringify({ code, cartLines }) }),
     verify: (body) => apiFetch('/payment/verify', { method: 'POST', body: JSON.stringify(body) }),
 };
 
@@ -333,6 +336,17 @@ export const adminAPI = {
     // was placed under. The server refuses a domain that cannot receive mail.
     setOrderEmail: (token, id, email) =>
         adminFetch(`/orders/${id}/email`, token, { method: 'POST', body: JSON.stringify({ email }) }),
+    discounts: {
+        list: (token) => adminFetch('/discounts', token),
+        create: (token, body) => adminFetch('/discounts', token, { method: 'POST', body: JSON.stringify(body) }),
+        update: (token, id, body) => adminFetch(`/discounts/${id}`, token, { method: 'PATCH', body: JSON.stringify(body) }),
+        remove: (token, id) => adminFetch(`/discounts/${id}`, token, { method: 'DELETE' }),
+    },
+    passwords: {
+        status: (token) => adminFetch('/passwords', token),
+        test: (token, to) => adminFetch('/passwords/test', token, { method: 'POST', body: JSON.stringify({ to }) }),
+        send: (token, expected) => adminFetch('/passwords/send', token, { method: 'POST', body: JSON.stringify({ expected }) }),
+    },
     // The newsletter composer. Drafts save as they are typed; a send needs
     // a test of the exact content first, and the subscriber count it was
     // shown, which the server re-checks.

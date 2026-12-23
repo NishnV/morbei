@@ -183,9 +183,11 @@ const OrderConfirmed = () => {
                         YOUR ORDER HAS BEEN CONFIRMED. A CONFIRMATION HAS BEEN SENT TO
                         {addr.email ? ` ${addr.email.toUpperCase()}` : ' YOUR EMAIL'}.
                     </p>
-                    <span className="order-confirmed-number">
-                        ORDER NO. {order.orderNumber || order.orderId}
-                    </span>
+                    {/* Never our own row id: it looks like an order number
+                        and finds nothing, or somebody else's order. */}
+                    {order.orderNumber && (
+                        <span className="order-confirmed-number">ORDER NO. {order.orderNumber}</span>
+                    )}
                 </div>
 
                 <div className="order-confirmed-grid">
@@ -222,6 +224,12 @@ const OrderConfirmed = () => {
                                 <span>SUBTOTAL</span>
                                 <span>{rs(order.subtotal)}</span>
                             </div>
+                            {order.discount > 0 && (
+                                <div className="order-confirmed-total-row">
+                                    <span>DISCOUNT ({order.discountCode})</span>
+                                    <span>− {rs(order.discount)}</span>
+                                </div>
+                            )}
                             <div className="order-confirmed-total-row">
                                 <span>SHIPPING</span>
                                 <span>{order.shippingCost > 0 ? rs(order.shippingCost) : 'FREE'}</span>

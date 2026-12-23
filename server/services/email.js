@@ -1,6 +1,7 @@
 import { deliver } from './mailer.js';
 import { welcomeOffer } from './discount.js';
 import { notifySlackError } from './slack.js';
+import { orderMoney } from './order-money.js';
 import { signFeedbackToken } from '../routes/feedback.js';
 
 // Which transport carries these, and why it is an HTTPS API rather than
@@ -599,7 +600,9 @@ function orderSummaryBlock({ cartLines, order, addr = {}, user = {}, shippingTo 
         notifySlackError('Order email built without a total', new Error(message)).catch(() => {});
     }
 
-    const shippingPaid = Math.max(0, paid - itemsTotal);
+    const { discountPaise, shippingPaise } = orderMoney(order);
+    const discount = discountPaise / 100;
+    const shippingPaid = shippingPaise / 100;
     const method = (order.shipping_method || 'standard').toLowerCase();
     const methodLabel = method === 'priority' ? 'PRIORITY' : 'STANDARD';
 
@@ -645,6 +648,7 @@ ${hairline(0)}
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-family:${FONT_SANS};">
           ${free ? totalsRow('TOTAL', 'NO CHARGE', { size: 12, spacing: 1.44, phone: 'm-total' })
         : `${totalsRow('SUBTOTAL', rupees(itemsTotal), { bottom: 14, phone: 'm-sub' })}
+          ${discount > 0 ? totalsRow(`DISCOUNT (${esc(order.discount_code)})`, `- ${rupees(discount)}`, { bottom: 14, phone: 'm-sub' }) : ''}
           ${totalsRow(`SHIPPING (${methodLabel})`, shippingPaid > 0 ? rupees(shippingPaid) : 'FREE', { bottom: 32, phone: 'm-ship' })}
           ${totalsRow('TOTAL', rupees(paid), { size: 12, spacing: 1.44, phone: 'm-total' })}`}
         </table>
@@ -722,6 +726,7 @@ export async function sendOrderConfirmation({ order, user, cartLines, shippingAd
             <thead><tr><th style="text-align:left;">Item</th><th>Qty</th><th style="text-align:right;">Price</th></tr></thead>
             <tbody>${itemsHtml}</tbody>
         </table>
+        ${Number(order.discount_paise) > 0 ? `<p><strong>Discount:</strong> ${esc(order.discount_code)}, ₹${(Number(order.discount_paise) / 100).toFixed(2)} off (already taken off the amount above)</p>` : ''}
         ${shopifyOrderId ? `<p><strong>Shopify Order ID:</strong> ${shopifyOrderId}</p>` : ''}
     </div>`;
 
@@ -1112,8 +1117,8 @@ ${messageBody([
  * the first email a new customer ever gets from this shop, and it did not
  * look like the shop.
  *
- * The discount line appears only when WELCOME_DISCOUNT_CODE names a code
- * that Shopify confirms is real and active — see welcomeOffer. The first
+ * The discount line appears only when a live code is marked for this email in
+ * the DISCOUNTS tab — see welcomeOffer. The first
  * draft of this email promised "WELCOMEMB10 for 10% off" and that code did
  * not exist; the shop had no discount codes at all. A promise in an email is
  * a promise the shop has to keep at the till, so it is checked rather than
@@ -1159,8 +1164,11 @@ function messageBody(paras) {
 </table></td></tr>`;
 }
 
-export async function sendPasswordSetup({ email, firstName, link, expiresInDays }) {
+export async function sendPasswordSetup({ email, firstName, token, expiresInDays }) {
     const name = String(firstName || '').trim();
+    // Built here for the same reason as the reset link below: SITE_URL is the
+    // one live origin, where CLIENT_URL can be a list of them.
+    const link = `${SITE_URL}/set-password?t=${encodeURIComponent(token)}`;
 
     await deliver({
         from: STORE_FROM,
@@ -1233,9 +1241,18 @@ export async function sendPasswordReset({ email, firstName, token, expiresInMinu
     });
 }
 
-export async function sendAccountWelcome({ email, firstName }) {
-    // Null unless Shopify confirms the code exists and is active, and the
-    // wording comes from the discount itself — a code worth 5% and an email
+/**
+ * The designed welcome, for both ways of joining.
+ *
+ * The footer says BE A MEMBER and SIGN UP, and used to answer with a bare
+ * "you're on the list" under this email's own subject line. Nearly everyone
+ * joins that way, so nearly nobody saw the welcome that was designed. Only
+ * the third paragraph differs: a subscriber has no wishlist or orders to be
+ * told about, and an account holder has not asked for news.
+ */
+async function sendWelcome({ email, firstName, subscriber = false, unsubscribeUrl }) {
+    // Null unless a live code of ours is marked for this email, and the
+    // wording comes from the code itself — one worth 5% and an email
     // claiming 10% is the same broken promise as a code that does not exist.
     const offer = await welcomeOffer();
     const name = String(firstName || '').trim();
@@ -1244,7 +1261,11 @@ export async function sendAccountWelcome({ email, firstName }) {
         from: STORE_FROM,
         to: email,
         subject: 'Welcome to MORBEI',
+        ...(unsubscribeUrl ? { headers: { 'List-Unsubscribe': `<${unsubscribeUrl}>` } } : {}),
         html: shell({
+            footerNote: unsubscribeUrl
+                ? `<a href="${esc(unsubscribeUrl)}" class="c-m" style="color:#8a8a8a;text-decoration:underline;">UNSUBSCRIBE</a>`
+                : '',
             title: 'Welcome to MORBEI',
             // The design puts the name in the heading and drops the eyebrow.
             heading: name ? `WELCOME ${esc(name.toUpperCase())}` : 'WELCOME TO MORBEI',
@@ -1257,7 +1278,10 @@ export async function sendAccountWelcome({ email, firstName }) {
         + 'At MORBEI, we bring that feeling into everyday dressing with pieces that strike '
         + 'the perfect balance between statement and simplicity, making it easy to look put '
         + 'together and feel like yourself.',
-                "Now that you've joined us, you're all set to explore our collections, discover "
+                subscriber
+                    ? "Now that you're on the list, you'll be the first to hear about new arrivals, "
+        + 'editorials and pre-launch access.'
+                    : "Now that you've joined us, you're all set to explore our collections, discover "
         + 'new arrivals, save your favourite pieces to your wishlist and keep track of your orders.',
                 offer && (`<strong class="c-w" style="color:#ffffff;">Use code ${esc(offer.code)} for `
         + `${esc(offer.label)}.</strong>`),
@@ -1309,28 +1333,11 @@ export async function sendAccountWelcome({ email, firstName }) {
     });
 }
 
-export async function sendNewsletterWelcome(email, unsubscribeUrl) {
-    await deliver({
-        from: STORE_FROM,
-        to: email,
-        subject: 'Welcome to MORBEI',
-        // This used to pass nodemailer's `list` option, which deliver() never
-        // forwarded, so the header was never sent. Now it is.
-        ...(unsubscribeUrl ? { headers: { 'List-Unsubscribe': `<${unsubscribeUrl}>` } } : {}),
-        html: shell({
-            title: 'Welcome to MORBEI',
-            heading: "YOU'RE ON THE LIST",
-            intro: 'THANK YOU FOR SUBSCRIBING',
-            body: messageBody([
-                'You will be first to hear about new arrivals, editorials and pre-launch access.',
-            ]),
-            cta: { label: 'EXPLORE THE COLLECTION', href: `${SITE_URL}/shop/all` },
-            footerNote: unsubscribeUrl
-                ? `<a href="${esc(unsubscribeUrl)}" style="color:#4a4a4a;">Unsubscribe</a>`
-                : '',
-        }),
-    });
-}
+export const sendAccountWelcome = ({ email, firstName }) => sendWelcome({ email, firstName });
+
+export const sendNewsletterWelcome = (email, unsubscribeUrl) => sendWelcome({
+    email, unsubscribeUrl, subscriber: true,
+});
 
 /**
  * Alert the store when a payment was captured but Shopify order creation

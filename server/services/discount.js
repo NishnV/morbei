@@ -1,224 +1,248 @@
-import { SHOPIFY_API_VERSION } from './shopify-version.js';
-import { notifySlackError } from './slack.js';
-import { adminToken } from './shopify-token.js';
+import { get, all, run } from '../db/pg.js';
 
 /**
- * Is the welcome email's discount code real?
+ * Discount codes — ours, not Shopify's.
  *
- * The welcome design promised "use code WELCOMEMB10 for 10% off your first
- * order". That code did not exist — the shop had no discount codes at all —
- * so every new customer would have been handed a code that fails at
- * checkout, in the first email they ever got from the shop.
+ * Checkout prices the bag itself, so a code made in Shopify never did
+ * anything here. These live in discount_codes, are made on the dashboard,
+ * and are applied by routes/payment.js. Shopify hears only the outcome: the
+ * order it records carries the same reduction, so its total matches what
+ * was captured.
  *
- * Nothing in the email could have known that. The code and the percentage
- * were words in a template, and words in a template are always true.
- *
- * So the offer is now a question asked of Shopify rather than a constant:
- * the code has to exist, be ACTIVE, and describe itself. The wording comes
- * from the discount, not from configuration, because a code worth 5% and an
- * email claiming 10% is the same failure wearing a different hat.
- *
- * Checked at boot so a misconfiguration is visible immediately, and again at
- * send time behind a cache, because a code deleted or expired an hour after
- * a deploy is no more real than one that never existed.
+ * A discount comes off the items, never the delivery charge, and is a whole
+ * number of rupees, because checkout shows and compares whole rupees.
  */
 
+const CODE_RE = /^[A-Z0-9_-]{3,24}$/;
+export const normalizeCode = (raw) => String(raw || '').trim().toUpperCase();
+
+const rupees = (paise) => `Rs. ${Math.round(Number(paise) / 100).toLocaleString('en-IN')}`;
+
+/** "10% off", "Rs. 500 off". What the code does, in the words an email uses. */
+export function labelOf(row) {
+    const what = row.kind === 'percent' ? `${row.value}% off` : `${rupees(row.value)} off`;
+    return row.first_order_only ? `${what} your first order` : what;
+}
+
+/** The small print, or ''. Said wherever the code is offered. */
+export function termsOf(row) {
+    return [
+        Number(row.min_order_paise) > 0 && `on orders of ${rupees(row.min_order_paise)} or more`,
+        row.kind === 'percent' && row.max_discount_paise && `up to ${rupees(row.max_discount_paise)}`,
+    ].filter(Boolean).join(', ');
+}
+
+/** What a code takes off this many paise of items. */
+export function amountOff(row, itemsPaise) {
+    let off = row.kind === 'percent' ? (itemsPaise * Number(row.value)) / 100 : Number(row.value);
+    if (row.kind === 'percent' && row.max_discount_paise) off = Math.min(off, Number(row.max_discount_paise));
+    // Down to the rupee, and never the whole bag: Razorpay cannot take a
+    // payment of nothing.
+    return Math.max(0, Math.min(Math.floor(off / 100) * 100, itemsPaise - 100));
+}
+
+// An order that counts as a use: paid, or on its way there. A cancelled one
+// gives its use back; test orders and free replacements never took one.
+const USED = `status <> 'cancelled' AND NOT is_test AND replacement_for_order_id IS NULL
+    AND (status IN ('paid', 'processing') OR razorpay_payment_id IS NOT NULL)`;
+
 /**
- * Whether a customer can use a code on morbei.com at all.
+ * Whether this code can be used, by this customer, on this bag.
  *
- * They cannot. Our own checkout prices the bag itself and has no box for a
- * code and no step that takes one off, so a code that is real and ACTIVE in
- * Shopify is still worth nothing here. Every check below asks Shopify and
- * none of them could see that. Until checkout takes codes, no email may
- * offer one. Turn this on in the same change that teaches
- * routes/payment.js to apply them.
+ * `query` is a client inside a transaction when an order is being placed,
+ * where the row is locked so the last use of a limited code cannot be sold
+ * twice. `userId` is null for a guest who has not given an address yet; the
+ * per-customer rules are then left to the order, which asks again.
+ *
+ * @returns {{row, discountPaise}|{error}} error is written for the customer.
  */
-export const CODES_WORK_AT_CHECKOUT = false;
+export async function checkCode({ code, itemsPaise, userId = null, query = run, lock = false }) {
+    const wanted = normalizeCode(code);
+    const unknown = { error: 'That code is not valid.' };
+    if (!CODE_RE.test(wanted)) return unknown;
 
-const CODE = process.env.WELCOME_DISCOUNT_CODE?.trim();
-const TTL_MS = 15 * 60 * 1000;
+    const row = (await query(
+        `SELECT * FROM discount_codes WHERE code = $1${lock ? ' FOR UPDATE' : ''}`, [wanted]
+    )).rows[0];
+    // One answer for "no such code" and "switched off": a stranger trying
+    // words has nothing to learn from the difference.
+    if (!row || !row.active) return unknown;
+    if (row.ends_at && new Date(row.ends_at) < new Date()) return { error: 'That code has expired.' };
 
-/** Last answer, and the last GOOD answer, which are not the same thing. */
-let cache = { at: 0, offer: null };
-let lastKnownGood = null;
+    if (itemsPaise < Number(row.min_order_paise)) {
+        return { error: `That code is for orders of ${rupees(row.min_order_paise)} or more.` };
+    }
 
-const money = (amount, currency) => {
-    const n = Math.round(Number(amount));
-    return currency === 'INR' ? `Rs ${n.toLocaleString('en-IN')}` : `${n} ${currency}`;
-};
+    if (row.max_uses) {
+        // Someone at the payment window holds a use for half an hour, or two
+        // people paying at once would both get the last one. Not the same
+        // customer trying again: their own abandoned attempt is not a rival.
+        // Each press of PAY makes an order, so only a person's latest counts,
+        // or one shopper hesitating would use up a code by themselves.
+        const { n } = (await query(
+            `SELECT count(*)::int AS n FROM orders
+              WHERE discount_code = $1 AND ((${USED})
+                 OR (status = 'pending' AND NOT is_test AND created_at > now() - interval '30 minutes'
+                     AND user_id IS DISTINCT FROM $2::int
+                     AND NOT EXISTS (SELECT 1 FROM orders later WHERE later.user_id = orders.user_id
+                                        AND later.discount_code = orders.discount_code AND later.id > orders.id)))`,
+            [wanted, userId]
+        )).rows[0];
+        if (n >= row.max_uses) return { error: 'That code has been fully used.' };
+    }
+
+    if (userId && row.once_per_customer) {
+        const used = (await query(
+            `SELECT 1 FROM orders WHERE discount_code = $1 AND user_id = $2 AND ${USED} LIMIT 1`, [wanted, userId]
+        )).rows[0];
+        if (used) return { error: 'You have already used that code.' };
+    }
+    if (userId && row.first_order_only) {
+        const before = (await query(
+            `SELECT 1 FROM orders WHERE user_id = $1 AND ${USED} LIMIT 1`, [userId]
+        )).rows[0];
+        if (before) return { error: 'That code is for a first order only.' };
+    }
+
+    const discountPaise = amountOff(row, itemsPaise);
+    if (discountPaise <= 0) return { error: 'That code does not take anything off this order.' };
+    return { row, discountPaise };
+}
+
+/* ─────────── Offers made in emails ─────────── */
+
+const isLive = (row) => row.active && !(row.ends_at && new Date(row.ends_at) < new Date());
+
+/** Uses left, or null when there is no limit. */
+async function usesLeft(row) {
+    if (!row.max_uses) return null;
+    const { n } = await get(`SELECT count(*)::int AS n FROM orders WHERE discount_code = $1 AND ${USED}`, [row.code]);
+    return Math.max(0, row.max_uses - n);
+}
 
 /**
- * @returns {Promise<{code: string, label: string}|null>} null means say
- *          nothing about a discount, which is always safe.
+ * The code the welcome email offers, or null, which is always safe.
+ *
+ * Asked at send time. The first draft of that email promised a code that did
+ * not exist; a code in an email is a promise the checkout has to keep.
  */
 export async function welcomeOffer() {
-    if (!CODE || !CODES_WORK_AT_CHECKOUT) return null;
-    if (cache.offer !== undefined && Date.now() - cache.at < TTL_MS) return cache.offer;
-
-    let offer = null;
     try {
-        const res = await fetch(
-            `https://${process.env.SHOPIFY_STORE_DOMAIN}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`,
-            {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-Shopify-Access-Token': await adminToken(),
-                },
-                body: JSON.stringify({
-                    query: `query($code: String!) { codeDiscountNodeByCode(code: $code) { codeDiscount {
-                        __typename
-                        ... on DiscountCodeBasic { status appliesOncePerCustomer
-                            customerGets { value {
-                                ... on DiscountPercentage { percentage }
-                                ... on DiscountAmount { amount { amount currencyCode } } } } }
-                        ... on DiscountCodeFreeShipping { status appliesOncePerCustomer }
-                        ... on DiscountCodeBxgy { status }
-                    } } }`,
-                    variables: { code: CODE },
-                }),
-            }
-        );
-        const body = await res.json();
-        if (body.errors) throw new Error(JSON.stringify(body.errors).slice(0, 200));
-
-        const d = body?.data?.codeDiscountNodeByCode?.codeDiscount;
-        if (!d) {
-            offer = { error: `no discount code "${CODE}" exists in this shop` };
-        } else if (d.status !== 'ACTIVE') {
-            // SCHEDULED and EXPIRED both read as a working code in an email
-            // and fail at the till.
-            offer = { error: `the code "${CODE}" is ${String(d.status).toLowerCase()}, not active` };
-        } else {
-            const v = d.customerGets?.value;
-            if (v?.percentage != null) {
-                offer = { code: CODE, label: `${Math.round(v.percentage * 100)}% off your first order` };
-            } else if (v?.amount?.amount != null) {
-                offer = { code: CODE, label: `${money(v.amount.amount, v.amount.currencyCode)} off your first order` };
-            } else if (d.__typename === 'DiscountCodeFreeShipping') {
-                offer = { code: CODE, label: 'free shipping on your first order' };
-            } else {
-                // Buy-X-get-Y and anything else cannot be summarised in a
-                // clause without risking a claim the discount does not keep.
-                offer = { error: `the code "${CODE}" is a ${d.__typename} — too complex to describe in one line` };
-            }
-        }
+        const row = await get('SELECT * FROM discount_codes WHERE in_welcome_email AND active');
+        if (!row || !isLive(row) || (await usesLeft(row)) === 0) return null;
+        const terms = [termsOf(row), row.ends_at && `until ${new Date(row.ends_at).toLocaleDateString('en-IN',
+            { day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' })}`].filter(Boolean).join(', ');
+        return { code: row.code, label: labelOf(row) + (terms ? `, ${terms}` : '') };
     } catch (err) {
-        // Shopify unreachable is our problem, not the customer's. Falling
-        // back to the last answer we trusted beats both lying and silently
-        // dropping a discount that is perfectly valid.
-        console.error('welcome discount lookup failed:', err.message);
-        cache = { at: Date.now(), offer: lastKnownGood };
-        return lastKnownGood;
-    }
-
-    if (offer?.error) {
-        cache = { at: Date.now(), offer: null };
+        console.error('welcome offer lookup failed:', err.message);
         return null;
     }
-    lastKnownGood = offer;
-    cache = { at: Date.now(), offer };
-    return offer;
 }
 
-/**
- * The boot-time check. Says plainly which of the three states the shop is in,
- * because a silently-absent discount line looks identical to a working one
- * from the server's side.
- */
-export async function checkWelcomeOffer() {
-    if (!CODE) {
-        console.log('Welcome email: no WELCOME_DISCOUNT_CODE set — no discount is offered.');
-        return;
-    }
-    if (!CODES_WORK_AT_CHECKOUT) {
-        console.warn(`Welcome email: ${CODE} is not offered — the website checkout cannot apply discount codes.`);
-        return;
-    }
-    // Reach past the cache to get the reason, not just the null.
-    cache = { at: 0, offer: null };
-    const offer = await welcomeOffer();
-    if (offer) {
-        console.log(`Welcome email: offering ${offer.label} with code ${offer.code}.`);
-        return;
-    }
-    const message = `WELCOME_DISCOUNT_CODE is set to "${CODE}" but it cannot be offered — `
-        + 'the welcome email will go out without a discount line. Create the code in '
-        + 'Shopify, or unset the variable.';
-    console.warn(`Welcome email: ${message}`);
-    notifySlackError('Welcome email discount is misconfigured', new Error(message)).catch(() => {});
-}
-
-/**
- * Any discount code, described for a newsletter.
- *
- * The same rule as the welcome offer: a code in an email is a promise the
- * shop has to keep at the till, so it is a question for Shopify rather than
- * a word in a template. The newsletter composer shows the answer as it is
- * typed and refuses to send a code that is missing, inactive or expired.
- *
- * Cached for a minute per code: the composer re-renders its preview as the
- * owner types, and the answer does not change that often.
- *
- * @returns {Promise<{code, label, endsAt, oncePerCustomer}|{error}>}
- */
-const codeCache = new Map();
-const CODE_TTL_MS = 60 * 1000;
-
+/** A code described for a newsletter, or why it cannot be sent. */
 export async function describeDiscountCode(rawCode) {
-    const code = String(rawCode || '').trim().toUpperCase();
-    if (!code) return { error: 'no code given' };
-    if (!CODES_WORK_AT_CHECKOUT) {
-        return { error: 'the website checkout has no place to enter a code yet, so customers could not use it. Remove the code' };
-    }
-    if (!/^[A-Z0-9_-]{2,40}$/.test(code)) return { error: 'a code is letters, numbers, - and _ only' };
+    const code = normalizeCode(rawCode);
+    const row = CODE_RE.test(code) ? await get('SELECT * FROM discount_codes WHERE code = $1', [code]) : null;
+    if (!row) return { error: `there is no code ${code} — create it in the DISCOUNTS tab first` };
+    if (!row.active) return { error: `${code} is switched off in the DISCOUNTS tab` };
+    if (!isLive(row)) return { error: `${code} has expired` };
+    if ((await usesLeft(row)) === 0) return { error: `${code} has been fully used` };
+    const terms = termsOf(row);
+    return {
+        code,
+        label: labelOf(row) + (terms ? `, ${terms}` : ''),
+        endsAt: row.ends_at,
+        oncePerCustomer: row.once_per_customer,
+    };
+}
 
-    const hit = codeCache.get(code);
-    if (hit && Date.now() - hit.at < CODE_TTL_MS) return hit.answer;
+/* ─────────── Dashboard ─────────── */
 
-    const res = await fetch(
-        `https://${process.env.SHOPIFY_STORE_DOMAIN}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`,
-        {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': await adminToken() },
-            body: JSON.stringify({
-                query: `query($code: String!) { codeDiscountNodeByCode(code: $code) { codeDiscount {
-                    __typename
-                    ... on DiscountCodeBasic { status endsAt appliesOncePerCustomer
-                        customerGets { value {
-                            ... on DiscountPercentage { percentage }
-                            ... on DiscountAmount { amount { amount currencyCode } } } } }
-                    ... on DiscountCodeFreeShipping { status endsAt appliesOncePerCustomer }
-                    ... on DiscountCodeBxgy { status endsAt }
-                } } }`,
-                variables: { code },
-            }),
-            signal: AbortSignal.timeout(10000),
-        }
+const publicCode = (r) => ({
+    id: r.id,
+    code: r.code,
+    label: labelOf(r),
+    terms: termsOf(r),
+    active: r.active,
+    expired: Boolean(r.ends_at && new Date(r.ends_at) < new Date()),
+    endsAt: r.ends_at,
+    maxUses: r.max_uses,
+    oncePerCustomer: r.once_per_customer,
+    firstOrderOnly: r.first_order_only,
+    inWelcomeEmail: r.in_welcome_email,
+    createdAt: r.created_at,
+    uses: r.uses,
+    givenPaise: Number(r.given_paise || 0),
+    salesPaise: Number(r.sales_paise || 0),
+});
+
+export async function listCodes() {
+    const rows = await all(
+        `SELECT d.*, count(o.id)::int AS uses, sum(o.discount_paise) AS given_paise, sum(o.total_amount) AS sales_paise
+           FROM discount_codes d
+           LEFT JOIN (SELECT * FROM orders WHERE ${USED}) o ON o.discount_code = d.code
+          GROUP BY d.id ORDER BY d.active DESC, d.created_at DESC`
     );
-    const body = await res.json().catch(() => null);
-    // Shopify unreachable is not an answer about the code. Thrown, so the
-    // caller says "could not check" rather than "does not exist".
-    if (!res.ok || body?.errors) {
-        throw new Error(`Shopify discount lookup failed (${res.status}): ${JSON.stringify(body?.errors || '').slice(0, 200)}`);
-    }
+    return rows.map(publicCode);
+}
 
-    const d = body?.data?.codeDiscountNodeByCode?.codeDiscount;
-    let answer;
-    if (!d) {
-        answer = { error: `there is no code ${code} in Shopify` };
-    } else if (d.status !== 'ACTIVE') {
-        answer = { error: `${code} is ${String(d.status).toLowerCase()} in Shopify, not active` };
-    } else {
-        const v = d.customerGets?.value;
-        let label = null;
-        if (v?.percentage != null) label = `${Math.round(v.percentage * 100)}% off`;
-        else if (v?.amount?.amount != null) label = `${money(v.amount.amount, v.amount.currencyCode)} off`;
-        else if (d.__typename === 'DiscountCodeFreeShipping') label = 'free shipping';
-        answer = label
-            ? { code, label, endsAt: d.endsAt || null, oncePerCustomer: Boolean(d.appliesOncePerCustomer) }
-            : { error: `${code} is a ${d.__typename}, which cannot be described in one line — use a percentage, amount or free-shipping code` };
+const whole = (v) => (v === '' || v == null ? null : Number(v));
+
+/** Make a code. Returns { id } or { error } written for the person at the dashboard. */
+export async function createCode(b = {}) {
+    const code = normalizeCode(b.code);
+    if (!CODE_RE.test(code)) return { error: 'A code is 3 to 24 letters, numbers, - or _.' };
+    const kind = b.kind === 'amount' ? 'amount' : 'percent';
+    const value = whole(b.value);
+    const min = whole(b.minOrder) || 0;
+    const cap = kind === 'percent' ? whole(b.maxDiscount) : null;
+    const maxUses = whole(b.maxUses);
+    if (!Number.isInteger(value) || value < 1) return { error: 'Say how much the code takes off, as a whole number.' };
+    if (kind === 'percent' && value > 90) return { error: 'A percentage can be at most 90.' };
+    if (!Number.isInteger(min) || min < 0) return { error: 'The minimum order is a whole number of rupees.' };
+    if (cap !== null && (!Number.isInteger(cap) || cap < 1)) return { error: 'The most it can take off is a whole number of rupees.' };
+    if (maxUses !== null && (!Number.isInteger(maxUses) || maxUses < 1)) return { error: 'The number of uses is a whole number.' };
+    // Otherwise Rs. 500 off a Rs. 400 order is a one-rupee sale.
+    if (kind === 'amount' && min <= value) {
+        return { error: `Set a minimum order above Rs. ${value}, or a small order would come out free.` };
     }
-    codeCache.set(code, { at: Date.now(), answer });
-    return answer;
+    let endsAt = null;
+    if (b.endsOn) {
+        // To the end of that day in India, which is what a date on a poster means.
+        endsAt = /^\d{4}-\d{2}-\d{2}$/.test(b.endsOn) ? new Date(`${b.endsOn}T23:59:59+05:30`) : null;
+        if (!endsAt || Number.isNaN(endsAt.getTime())) return { error: 'That end date is not a date.' };
+        if (endsAt < new Date()) return { error: 'That end date has already passed.' };
+    }
+    try {
+        const row = (await run(
+            `INSERT INTO discount_codes (code, kind, value, min_order_paise, max_discount_paise, ends_at,
+                                         max_uses, once_per_customer, first_order_only)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+            [code, kind, kind === 'amount' ? value * 100 : value, min * 100, cap === null ? null : cap * 100, endsAt,
+                maxUses, b.oncePerCustomer !== false, b.firstOrderOnly === true]
+        )).rows[0];
+        return { id: row.id };
+    } catch (err) {
+        if (err.code === '23505') return { error: `${code} already exists.` };
+        throw err;
+    }
+}
+
+/** On or off, and whether the welcome email offers it. What it is worth never changes. */
+export async function updateCode(id, { active, inWelcomeEmail }) {
+    if (inWelcomeEmail === true) {
+        await run(`UPDATE discount_codes SET in_welcome_email = (id = $1)`, [id]);
+    } else if (inWelcomeEmail === false) {
+        await run('UPDATE discount_codes SET in_welcome_email = false WHERE id = $1', [id]);
+    }
+    if (typeof active === 'boolean') await run('UPDATE discount_codes SET active = $2 WHERE id = $1', [id, active]);
+}
+
+/** Only one nobody has ordered with: the orders name it. */
+export async function deleteCode(id) {
+    const gone = await run(
+        `DELETE FROM discount_codes d WHERE id = $1
+            AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.discount_code = d.code)`, [id]
+    );
+    return gone.rowCount > 0;
 }
