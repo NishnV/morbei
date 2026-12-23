@@ -119,11 +119,12 @@ const Dashboard = () => {
                             onClick={() => setView(v)}
                         >{v.toUpperCase()}</button>
                     ))}
-                    {view === 'funnel' && [7, 30, 90].map((d) => (
+                    {view === 'funnel' && [1, 7, 30, 90].map((d) => (
                         <button
                             key={d}
                             className={`dash-range-btn${days === d ? ' is-active' : ''}`}
                             onClick={() => setDays(d)}
+                            title={d === 1 ? 'The last 24 hours' : `The last ${d} days`}
                         >{d}D</button>
                     ))}
                 </div>
@@ -223,10 +224,10 @@ const Dashboard = () => {
                         </>
                     )}
 
-                    {data.daily?.length > 0 && (
+                    {data.days > 1 && data.daily?.length > 0 && (
                         <h2 className="dash-subtitle">BY DAY</h2>
                     )}
-                    {data.daily?.length > 0 && (
+                    {data.days > 1 && data.daily?.length > 0 && (
                         <table className="dash-table dash-table--daily">
                             <thead>
                                 <tr><th>DAY</th><th>SESSIONS</th><th>PRODUCT</th><th>BAG</th><th>CHECKOUT</th></tr>
