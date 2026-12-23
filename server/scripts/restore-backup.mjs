@@ -9,7 +9,7 @@
  * It needs the BACKUP_ variables (a file on this computer needs only
  * BACKUP_ENCRYPTION_KEY), and RESTORE_DATABASE_URL: a NEW, EMPTY database.
  * It never writes to DATABASE_URL and refuses a database that already holds
- * anything, so running it by mistake cannot hurt the shop. Once the new
+ * any data, so running it by mistake cannot hurt the shop. Once the new
  * database looks right, point the server's DATABASE_URL at it.
  *
  * It is all or nothing: if any row does not fit, nothing is kept.
@@ -66,22 +66,39 @@ try {
     const { about, tables } = opened;
     console.log(`Made ${about.madeAt}${about.code ? `, by version ${about.code.slice(0, 7)}` : ''}`);
 
-    const existing = await pool.query("SELECT count(*)::int AS n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r'");
-    if (existing.rows[0].n) throw new Error('RESTORE_DATABASE_URL already has tables in it. Use a new, empty database.');
+    // Tables with nothing in them are fine: that is what a restore that
+    // stopped half way, or a server started once, leaves behind.
+    const { rows: existing } = await pool.query("SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r'");
+    for (const { name } of existing) {
+        if ((await pool.query(`SELECT 1 FROM ${ident(name)} LIMIT 1`)).rowCount) {
+            throw new Error(`RESTORE_DATABASE_URL already has data in it (${name}). Use a new, empty database.`);
+        }
+    }
 
     await initDB();
 
     await withTransaction(async (db) => {
         await db.query('SET LOCAL statement_timeout = 0');
-        const { rows: columns } = await db.query("SELECT table_name AS t, column_name AS c, is_identity = 'YES' AS counted FROM information_schema.columns WHERE table_schema = 'public'");
-        const { rows: links } = await db.query("SELECT conrelid::regclass::text AS child, confrelid::regclass::text AS parent FROM pg_constraint WHERE contype = 'f' AND conrelid <> confrelid");
+        const readColumns = async () => (await db.query("SELECT table_name AS t, column_name AS c, is_identity = 'YES' AS counted FROM information_schema.columns WHERE table_schema = 'public'")).rows;
+        let columns = await readColumns();
 
+        // The live database keeps tables and columns that the code has stopped
+        // creating. They hold data all the same, so they are made again here.
+        // The first backups did not say what kind each was; text holds anything.
         for (const t of tables) {
             const here = new Set(columns.filter((c) => c.t === t.name).map((c) => c.c));
+            const make = (c) => `${ident(c)} ${t.made?.[c] || 'text'}`;
             const lost = t.columns.filter((c) => !here.has(c));
-            if (!here.size) throw new Error(`This version of the code has no table ${t.name}. Use version ${about.code || 'the backup was made with'}.`);
-            if (lost.length) throw new Error(`This version of the code has no ${t.name}.${lost[0]}. Use version ${about.code || 'the backup was made with'}.`);
+            if (!here.size) {
+                await db.query(`CREATE TABLE ${ident(t.name)} (${t.columns.map(make).join(', ')})`);
+                console.log(`  Not in this version of the code, kept anyway: ${t.name}`);
+            } else if (lost.length) {
+                await db.query(`ALTER TABLE ${ident(t.name)} ${lost.map((c) => `ADD COLUMN ${make(c)}`).join(', ')}`);
+                console.log(`  Not in this version of the code, kept anyway: ${lost.map((c) => `${t.name}.${c}`).join(', ')}`);
+            }
         }
+        columns = await readColumns();
+        const { rows: links } = await db.query("SELECT conrelid::regclass::text AS child, confrelid::regclass::text AS parent FROM pg_constraint WHERE contype = 'f' AND conrelid <> confrelid");
 
         // Customers before their orders, orders before their returns.
         const left = new Map(tables.map((t) => [t.name, t]));

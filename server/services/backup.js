@@ -110,14 +110,21 @@ async function dump(client) {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     try {
         const { rows: tables } = await client.query(`
-            SELECT c.relname AS name,
-                   (SELECT json_agg(a.attname ORDER BY a.attnum) FROM pg_attribute a
-                     WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = '') AS columns
+            SELECT c.relname AS name, a.columns, a.made
               FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              CROSS JOIN LATERAL (
+                SELECT json_agg(a.attname ORDER BY a.attnum) AS columns,
+                       json_object_agg(a.attname, format_type(a.atttypid, a.atttypmod)
+                           || CASE WHEN a.attidentity <> '' THEN ' GENERATED ALWAYS AS IDENTITY' ELSE '' END
+                           || COALESCE(' DEFAULT ' || pg_get_expr(d.adbin, d.adrelid), '')
+                           || CASE WHEN a.attnotnull THEN ' NOT NULL' ELSE '' END) AS made
+                  FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                 WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = '') a
              WHERE n.nspname = 'public' AND c.relkind = 'r' ORDER BY 1`);
         await write(`#backup ${JSON.stringify({ madeAt: new Date().toISOString(), code: process.env.RAILWAY_GIT_COMMIT_SHA || null })}`);
-        for (const { name, columns } of tables) {
-            await write(`#table ${JSON.stringify({ name, columns })}`);
+        for (const { name, columns, made } of tables) {
+            // How each column was made, for the ones the code has since forgotten.
+            await write(`#table ${JSON.stringify({ name, columns, made })}`);
             counts[name] = 0;
             await client.query(`DECLARE rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text AS line FROM public.${ident(name)} t`);
             for (;;) {
