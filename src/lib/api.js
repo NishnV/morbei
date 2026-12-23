@@ -297,7 +297,14 @@ async function adminFetch(path, token, options = {}) {
     if (res.status === 401) throw new Error('That token was not accepted.');
     if (res.status === 503) throw new Error('ADMIN_DASHBOARD_TOKEN is not set on the server.');
     const data = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(data?.error || 'Request failed');
+    if (!res.ok) {
+        // The body rides along: some refusals carry what the person needs
+        // to decide whether to go ahead anyway (an exchange's price gap).
+        const err = new Error(data?.error || 'Request failed');
+        err.status = res.status;
+        err.data = data;
+        throw err;
+    }
     return data;
 }
 
@@ -311,6 +318,11 @@ export const adminAPI = {
             method: 'POST',
             body: JSON.stringify({ action, note, variantId, ...extras }),
         }),
+    // The exchange picker: products by name, then one product's variants
+    // with stock and price.
+    exchangeProducts: (token, q) => adminFetch(`/exchange-products?q=${encodeURIComponent(q || '')}`, token),
+    exchangeVariants: (token, productId) =>
+        adminFetch(`/exchange-products/${encodeURIComponent(String(productId).split('/').pop())}`, token),
     orders: (token) => adminFetch('/orders', token),
     // filter: 'all' | 'low' (3 and under) | 'comments'
     feedback: (token, filter) => adminFetch(`/feedback?filter=${encodeURIComponent(filter || 'all')}`, token),

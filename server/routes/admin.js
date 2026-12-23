@@ -5,7 +5,8 @@ import { refundPayment } from '../services/razorpay.js';
 import { createDraftOrder, completeDraftOrder, getOrder, gidToNumeric, findSiblingVariant, fulfillOrder,
     refundOrderLine,
     listOrdersTracking, markFulfillmentDelivered, lineDetailsForVariant,
-    setOrderEmail } from '../services/shopify-admin.js';
+    setOrderEmail, searchProducts, exchangeChoices, resolveChosenVariant,
+    variantLabel } from '../services/shopify-admin.js';
 import { primeTracking, invalidateTracking } from '../services/order-tracking.js';
 import { recipientFor } from '../services/recipient.js';
 import { domainAcceptsMail } from '../services/email-domain.js';
@@ -474,6 +475,17 @@ function lineValuePaise(itemsJson, variantId) {
     } catch { return null; }
 }
 
+/** One unit of the returned line, in paise: what the customer paid for it. */
+function unitPricePaise(itemsJson, variantId) {
+    try {
+        const line = JSON.parse(itemsJson || '[]').find((i) => i.variantId === variantId);
+        if (!line || !Number.isFinite(Number(line.price))) return null;
+        return Math.round(Number(line.price) * 100);
+    } catch { return null; }
+}
+
+const rupees = (paise) => `RS. ${Math.round(paise / 100).toLocaleString('en-IN')}`;
+
 /**
  * What the customer actually bought, from the order's stored lines.
  *
@@ -691,6 +703,10 @@ router.get('/returns', async (req, res) => {
                 // So a ₹1 refund against a ₹2,550 line reads as a cap rather
                 // than a mistake.
                 lineValuePaise: r.order_id ? lineValuePaise(r.order_items, r.variant_id) : null,
+                // One unit of what is coming back, for the exchange picker to
+                // compare the replacement's price against.
+                paidUnitPaise: r.order_id ? unitPricePaise(r.order_items, r.variant_id) : null,
+                exchangeSent: r.exchange_sent,
                 refundedPaise: r.refund_amount_paise ? Number(r.refund_amount_paise) : null,
                 refundId: r.refund_id,
                 // Null means Shopify was never told — the refund and the
@@ -707,6 +723,33 @@ router.get('/returns', async (req, res) => {
     } catch (err) {
         console.error('admin returns list failed:', err.message);
         res.status(500).json({ error: 'Could not load returns' });
+    }
+});
+
+/**
+ * The exchange picker. An exchange for a different product is described by
+ * the customer in words, so a person chooses what to send: a product from
+ * this search, then one of its variants.
+ */
+router.get('/exchange-products', async (req, res) => {
+    try {
+        res.json({ products: await searchProducts(String(req.query.q || '')) });
+    } catch (err) {
+        console.error('exchange product search failed:', err.message);
+        res.status(502).json({ error: 'Could not search products in Shopify.' });
+    }
+});
+
+router.get('/exchange-products/:productId', async (req, res) => {
+    const productId = String(req.params.productId);
+    if (!/^\d{1,20}$/.test(productId)) return res.status(400).json({ error: 'Not a product id.' });
+    try {
+        const product = await exchangeChoices(productId);
+        if (!product) return res.status(404).json({ error: 'That product is not in Shopify.' });
+        res.json({ product });
+    } catch (err) {
+        console.error(`exchange variants failed for ${productId}:`, err.message);
+        res.status(502).json({ error: 'Could not read that product from Shopify.' });
     }
 });
 
@@ -946,15 +989,34 @@ router.post('/returns/:id', async (req, res) => {
 
             // The admin may name a variant directly — that is how an exchange
             // for a different product is handled, since the customer describes
-            // it in words and only a person can decide what they meant.
+            // it in words and only a person can decide what they meant. The
+            // dashboard's picker supplies it.
             const override = req.body?.variantId ? String(req.body.variantId) : null;
-            let variantId = override ? gidToNumeric(override) || override : null;
-            let label = override ? `variant ${variantId}` : null;
+            let variantId = override ? gidToNumeric(override) : null;
+            if (override && !(variantId > 0)) return res.status(400).json({ error: 'That is not a variant id.' });
+            let label = null;
             let resolved = {};
 
-            if (!variantId) {
+            if (variantId) {
+                // Stock and sale status are checked again here, not trusted
+                // from the picker, which may have been open for an hour.
+                let found;
+                try {
+                    found = await resolveChosenVariant(variantId);
+                } catch (err) {
+                    console.error(`Chosen variant lookup failed for return ${id}:`, err.message);
+                    return res.status(502).json({ error: 'Could not reach Shopify to check that item. Nothing was sent.' });
+                }
+                if (found.error) return res.status(409).json({ error: found.error });
+                label = `${found.product.title} — ${variantLabel(found.product, found.variant)}`;
+                resolved = { variant: found.variant, product: found.product };
+            } else {
                 if (!row.exchange_size) {
-                    return res.status(400).json({ error: 'No size was requested — supply a variant id.' });
+                    return res.status(400).json({
+                        error: row.resolution === 'exchange_product'
+                            ? 'Choose the replacement first.'
+                            : 'No size was requested on this return.',
+                    });
                 }
                 // Resolving the size talks to Shopify, so it can fail for
                 // reasons that have nothing to do with the request. Caught
@@ -974,6 +1036,24 @@ router.post('/returns/:id', async (req, res) => {
                 // Already fetched; handed on so building the line item below
                 // costs no further Shopify calls.
                 resolved = { variant: found.variant, product: found.product };
+            }
+
+            // The replacement goes out at 100% off, so anything it costs above
+            // what the customer paid is given away. Shown in the picker, and
+            // checked here too because a size can be priced differently and
+            // a price can change while the dashboard is open. The person can
+            // still go ahead — sometimes that is the right call — but only
+            // having been told the figure.
+            const paidPaise = unitPricePaise(order.items, row.variant_id);
+            const replacementPaise = Math.round(Number(resolved.variant?.price) * 100);
+            if (paidPaise != null && Number.isFinite(replacementPaise) && replacementPaise > paidPaise
+                && req.body?.acceptPriceDifference !== true) {
+                return res.status(409).json({
+                    error: `${label} costs ${rupees(replacementPaise)} — ${rupees(replacementPaise - paidPaise)} `
+                        + `more than the ${rupees(paidPaise)} they paid. The replacement goes out free, `
+                        + 'so the difference is given away.',
+                    priceDifference: { paidPaise, replacementPaise },
+                });
             }
 
             // Claim first: raising two replacement orders is as bad as
@@ -1094,9 +1174,9 @@ router.post('/returns/:id', async (req, res) => {
 
                 await run(
                     `UPDATE returns SET status = 'exchanged', replacement_order_number = $1,
-                            admin_note = COALESCE($2, admin_note), updated_at = now()
+                            admin_note = COALESCE($2, admin_note), exchange_sent = $4, updated_at = now()
                       WHERE id = $3`,
-                    [newNumber, typeof note === 'string' ? note.slice(0, 1000) : null, id]
+                    [newNumber, typeof note === 'string' ? note.slice(0, 1000) : null, id, label]
                 );
                 notifyReturn('exchanged', row, {
                     size: row.exchange_size,
@@ -1104,6 +1184,13 @@ router.post('/returns/:id', async (req, res) => {
                     // so the email can state the swap rather than half of it.
                     orderedSize: orderedSizeFor(order?.items, row.variant_id),
                     replacementOrderNumber: newNumber,
+                    // A different product: the email names it, since the
+                    // customer only described it in words and should be able
+                    // to check we understood.
+                    replacement: override ? {
+                        title: resolved.product.title,
+                        options: variantLabel(resolved.product, resolved.variant),
+                    } : null,
                 });
                 return res.json({ id, status: 'exchanged', replacementOrderNumber: newNumber, sent: label });
             } catch (err) {

@@ -458,6 +458,9 @@ export async function initDB() {
         -- be released by age.
         ALTER TABLE returns ADD COLUMN IF NOT EXISTS refund_claimed_at TIMESTAMPTZ;
         ALTER TABLE returns ADD COLUMN IF NOT EXISTS exchange_claimed_at TIMESTAMPTZ;
+        -- What the replacement was, e.g. "Linen Shirt — M / Black", so an
+        -- exchanged card says what went out rather than only its order number.
+        ALTER TABLE returns ADD COLUMN IF NOT EXISTS exchange_sent TEXT;
 
         -- What Razorpay called the refund. It was returned to the browser and
         -- then discarded, so reconciling a disputed refund meant going

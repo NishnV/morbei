@@ -42,6 +42,152 @@ const TABS = [
 
 const rs = (paise) => (paise == null ? '—' : `RS. ${Math.round(paise / 100).toLocaleString('en-IN')}`);
 
+// Shopify's CDN resizes on request; a thumbnail does not need the original.
+const thumb = (url, width = 240) => (url ? `${url}${url.includes('?') ? '&' : '?'}width=${width}` : null);
+
+/**
+ * What the replacement costs against what they paid for the piece coming
+ * back. The replacement goes out at 100% off, so anything above is given
+ * away — said in figures before the button, not after.
+ */
+function priceGap(paidPaise, pricePaise) {
+    if (paidPaise == null || pricePaise == null) return { kind: 'unknown' };
+    if (pricePaise > paidPaise) return { kind: 'more', diff: pricePaise - paidPaise };
+    if (pricePaise < paidPaise) return { kind: 'less', diff: paidPaise - pricePaise };
+    return { kind: 'same' };
+}
+
+/**
+ * Choose the replacement for an "exchange for another product" return: find
+ * the product by name, then pick its size or colour. This replaced a box
+ * asking for a raw Shopify variant id.
+ */
+const ExchangePicker = ({ token, paidPaise, pick, onPick }) => {
+    const [q, setQ] = useState('');
+    const [results, setResults] = useState(null);
+    const [error, setError] = useState('');
+    const [loadingProduct, setLoadingProduct] = useState(false);
+
+    useEffect(() => {
+        if (pick) return undefined;
+        let live = true;
+        const t = setTimeout(async () => {
+            try {
+                const data = await adminAPI.exchangeProducts(token, q);
+                if (live) { setResults(data.products); setError(''); }
+            } catch (err) {
+                if (live) setError(err.message);
+            }
+        }, q ? 350 : 0);
+        return () => { live = false; clearTimeout(t); };
+    }, [token, q, pick]);
+
+    const choose = async (p) => {
+        setLoadingProduct(true);
+        setError('');
+        try {
+            const { product } = await adminAPI.exchangeVariants(token, p.id);
+            const inStock = product.variants.filter((v) => v.available);
+            // One option in stock is the answer; more is a question.
+            onPick({ product, variant: inStock.length === 1 && product.variants.length === 1 ? inStock[0] : null });
+        } catch (err) {
+            setError(err.message);
+        } finally {
+            setLoadingProduct(false);
+        }
+    };
+
+    if (pick) {
+        const { product, variant } = pick;
+        const gap = variant ? priceGap(paidPaise, variant.pricePaise) : null;
+        const image = thumb(variant?.image || product.image, 200);
+        return (
+            <div className="ret-pick">
+                <span className="ret-pick-label">SEND INSTEAD</span>
+                <div className="ret-pick-chosen">
+                    {image ? <img src={image} alt="" /> : <span className="ret-pick-noimg" />}
+                    <div className="ret-pick-body">
+                        <span className="ret-pick-title">{product.title}</span>
+                        <select
+                            className="ret-note ret-pick-select"
+                            value={variant?.id || ''}
+                            onChange={(e) => onPick({
+                                product,
+                                variant: product.variants.find((v) => v.id === e.target.value) || null,
+                            })}
+                        >
+                            <option value="">CHOOSE SIZE / COLOUR</option>
+                            {product.variants.map((v) => (
+                                <option key={v.id} value={v.id} disabled={!v.available}>
+                                    {v.label} — {rs(v.pricePaise)}{v.available ? '' : ' — OUT OF STOCK'}
+                                </option>
+                            ))}
+                        </select>
+                        {variant && (
+                            <span className="ret-pick-price">
+                                THEY PAID {rs(paidPaise)} · THIS IS {rs(variant.pricePaise)}
+                            </span>
+                        )}
+                        {gap?.kind === 'more' && (
+                            <p className="ret-pick-warn">
+                                {rs(gap.diff)} MORE THAN THEY PAID. THE REPLACEMENT GOES OUT FREE, SO THE
+                                DIFFERENCE IS GIVEN AWAY. COLLECT IT FROM THEM FIRST IF YOU NEED TO.
+                            </p>
+                        )}
+                        {gap?.kind === 'less' && (
+                            <p className="ret-pick-note">
+                                {rs(gap.diff)} LESS THAN THEY PAID. NOTHING IS REFUNDED FOR THE DIFFERENCE.
+                            </p>
+                        )}
+                        {gap?.kind === 'unknown' && (
+                            <p className="ret-pick-warn">
+                                COULD NOT READ WHAT THEY PAID. CHECK THE ORIGINAL ORDER BEFORE SENDING.
+                            </p>
+                        )}
+                    </div>
+                    <button type="button" className="ret-btn ret-btn--ghost" onClick={() => onPick(null)}>
+                        CHANGE
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
+    return (
+        <div className="ret-pick">
+            <span className="ret-pick-label">SEND INSTEAD — FIND WHAT THEY ASKED FOR</span>
+            <input
+                className="ret-note ret-pick-search"
+                placeholder="SEARCH PRODUCTS BY NAME"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+            />
+            {error && <p className="dash-error">{error}</p>}
+            {loadingProduct && <p className="dash-note">LOADING…</p>}
+            {results && results.length === 0 && <p className="dash-note">NO PRODUCTS MATCH.</p>}
+            {results && results.length > 0 && (
+                <div className="nl-results ret-pick-results">
+                    {results.map((p) => (
+                        <button
+                            key={p.id}
+                            type="button"
+                            className="nl-result"
+                            disabled={loadingProduct}
+                            onClick={() => choose(p)}
+                        >
+                            {p.image ? <img src={thumb(p.image)} alt="" /> : <span className="nl-noimg" />}
+                            <span className="nl-result-title">{p.title}</span>
+                            <span className="nl-result-price">
+                                {rs(Math.round(p.price * 100))}{p.inStock ? '' : ' · OUT OF STOCK'}
+                            </span>
+                        </button>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+};
+
 const AdminReturns = ({ token }) => {
     const [status, setStatus] = useState('requested');
     const [data, setData] = useState(null);
@@ -49,8 +195,9 @@ const AdminReturns = ({ token }) => {
     const [busyId, setBusyId] = useState(null);
     const [notes, setNotes] = useState({});
     // Only needed for an exchange of a different product, where the customer
-    // described what they want in words and a person has to resolve it.
-    const [variantIds, setVariantIds] = useState({});
+    // described what they want in words and a person has to resolve it:
+    // { product, variant } from the picker, per return.
+    const [picks, setPicks] = useState({});
     // Carrier and tracking for the journey back, whether we booked the pickup
     // or the customer posted it and told us the number.
     const [carriers, setCarriers] = useState({});
@@ -78,17 +225,48 @@ const AdminReturns = ({ token }) => {
                 'Put this piece back on sale in Shopify?\n\nOK = restock.  Cancel = record the return but leave it out of stock.'
             );
         }
-        if (action === 'exchange' && !window.confirm('Raise a free replacement order in Shopify now?')) return;
         setBusyId(id);
         setError('');
+        const variantId = action === 'exchange' ? picks[id]?.variant?.id : undefined;
         try {
-            await adminAPI.act(token, id, action, notes[id] || '', variantIds[id] || undefined, extras);
+            try {
+                await adminAPI.act(token, id, action, notes[id] || '', variantId, extras);
+            } catch (err) {
+                // The server's own price check. It catches what the picker
+                // cannot: a size priced above the one bought, or a price that
+                // changed while this page was open.
+                if (!err.data?.priceDifference || extras.acceptPriceDifference) throw err;
+                if (!window.confirm(`${err.message}\n\nSend it anyway?`)) return;
+                await adminAPI.act(token, id, action, notes[id] || '', variantId,
+                    { ...extras, acceptPriceDifference: true });
+            }
+            setPicks((p) => { const next = { ...p }; delete next[id]; return next; });
             await load();
         } catch (err) {
             setError(err.message);
         } finally {
             setBusyId(null);
         }
+    };
+
+    const sendReplacement = (r) => {
+        const pick = picks[r.id];
+        if (r.resolution === 'exchange_product' && !pick?.variant) return;
+        const what = pick?.variant
+            ? `${pick.product.title} — ${pick.variant.label}`
+            : `${r.product} in size ${r.exchangeSize}`;
+        let message = `Raise a free replacement order in Shopify now?\n\n${what}`;
+        const gap = pick?.variant ? priceGap(r.paidUnitPaise, pick.variant.pricePaise) : null;
+        if (gap?.kind === 'more') {
+            message += `\n\nThis costs ${rs(gap.diff)} more than the ${rs(r.paidUnitPaise)} they paid. `
+                + 'It goes out free, so the difference is given away.';
+        } else if (gap?.kind === 'unknown') {
+            message += '\n\nWhat they paid could not be read. Check the original order first.';
+        }
+        if (!window.confirm(message)) return;
+        // Agreed to here with the figure in front of them, so the server's
+        // check is not asked again — unless the price has moved since.
+        act(r.id, 'exchange', gap?.kind === 'more' ? { acceptPriceDifference: true } : {});
     };
 
     const counts = data?.counts || {};
@@ -137,7 +315,12 @@ const AdminReturns = ({ token }) => {
                                 </dd>
                             </div>
                         )}
-                        {r.replacementOrderNumber && <div><dt>REPLACEMENT</dt><dd>#{r.replacementOrderNumber}</dd></div>}
+                        {r.replacementOrderNumber && (
+                            <div>
+                                <dt>REPLACEMENT</dt>
+                                <dd>#{r.replacementOrderNumber}{r.exchangeSent ? ` · ${r.exchangeSent}` : ''}</dd>
+                            </div>
+                        )}
                         {/* Refund requests only. On an exchange card the figure
                             read as money owed — "REFUNDABLE ₹2,499" beside "WANTS
                             SIZE M → L". Refunding an exchange is still possible,
@@ -186,6 +369,15 @@ const AdminReturns = ({ token }) => {
                     )}
 
                     {r.adminNote && <p className="ret-text ret-text--dim">NOTE: {r.adminNote}</p>}
+
+                    {r.status === 'received' && r.resolution === 'exchange_product' && (
+                        <ExchangePicker
+                            token={token}
+                            paidPaise={r.paidUnitPaise}
+                            pick={picks[r.id] || null}
+                            onPick={(pick) => setPicks((p) => ({ ...p, [r.id]: pick }))}
+                        />
+                    )}
 
                     {['requested', 'approved', 'in_transit', 'received', 'refunded'].includes(r.status) && (
                         <div className="ret-actions">
@@ -275,19 +467,16 @@ const AdminReturns = ({ token }) => {
                             )}
 
                             {r.status === 'received' && r.resolution?.startsWith('exchange') && (
-                                <>
-                                    {r.resolution === 'exchange_product' && (
-                                        <input
-                                            className="ret-note"
-                                            placeholder="SHOPIFY VARIANT ID"
-                                            value={variantIds[r.id] || ''}
-                                            onChange={(e) => setVariantIds((p) => ({ ...p, [r.id]: e.target.value }))}
-                                        />
-                                    )}
-                                    <button className="ret-btn" disabled={busyId === r.id} onClick={() => act(r.id, 'exchange')}>
-                                        SEND {r.exchangeSize ? `SIZE ${r.exchangeSize}` : 'REPLACEMENT'}
-                                    </button>
-                                </>
+                                <button
+                                    className="ret-btn"
+                                    disabled={busyId === r.id
+                                        || (r.resolution === 'exchange_product' && !picks[r.id]?.variant)}
+                                    title={r.resolution === 'exchange_product' && !picks[r.id]?.variant
+                                        ? 'Choose the replacement above first' : ''}
+                                    onClick={() => sendReplacement(r)}
+                                >
+                                    SEND {r.exchangeSize ? `SIZE ${r.exchangeSize}` : 'REPLACEMENT'}
+                                </button>
                             )}
                             {r.status === 'received' && (
                                 <button
