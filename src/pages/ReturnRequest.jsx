@@ -26,8 +26,10 @@ const REASONS = [
 
 const RESOLUTIONS = [
     ['refund', 'REFUND'],
+    // Exchanges are the same piece in another size. "Another product" was
+    // offered once, as free text in the comments, and left a person to
+    // guess what was meant.
     ['exchange_size', 'EXCHANGE FOR ANOTHER SIZE'],
-    ['exchange_product', 'EXCHANGE FOR ANOTHER PRODUCT'],
 ];
 
 // The reasons a photograph can settle without the parcel coming back. Kept in
@@ -489,12 +491,6 @@ const ReturnRequest = () => {
                             <span className="rr-help">You ordered size {purchasedSize}.</span>
                         )}
                     </label>
-                )}
-
-                {resolution === 'exchange_product' && (
-                    <p className="rr-note">
-                        TELL US WHICH PRODUCT YOU WOULD LIKE IN THE COMMENTS BELOW.
-                    </p>
                 )}
 
                 <label className="rr-field rr-field--area">

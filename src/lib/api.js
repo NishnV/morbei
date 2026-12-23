@@ -318,11 +318,6 @@ export const adminAPI = {
             method: 'POST',
             body: JSON.stringify({ action, note, variantId, ...extras }),
         }),
-    // The exchange picker: products by name, then one product's variants
-    // with stock and price.
-    exchangeProducts: (token, q) => adminFetch(`/exchange-products?q=${encodeURIComponent(q || '')}`, token),
-    exchangeVariants: (token, productId) =>
-        adminFetch(`/exchange-products/${encodeURIComponent(String(productId).split('/').pop())}`, token),
     orders: (token) => adminFetch('/orders', token),
     // filter: 'all' | 'low' (3 and under) | 'comments'
     feedback: (token, filter) => adminFetch(`/feedback?filter=${encodeURIComponent(filter || 'all')}`, token),

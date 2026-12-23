@@ -27,7 +27,9 @@ const router = Router();
 const REASONS = new Set([
     'size_fit', 'damaged', 'wrong_product', 'quality', 'not_as_expected', 'other',
 ]);
-const RESOLUTIONS = new Set(['refund', 'exchange_size', 'exchange_product']);
+// exchange_product is no longer offered: an exchange is the same piece in
+// another size. Rows raised before keep the value; new ones are refused.
+const RESOLUTIONS = new Set(['refund', 'exchange_size']);
 
 const RETURN_WINDOW_DAYS = 7;   // Matches the Returns policy page.
 
