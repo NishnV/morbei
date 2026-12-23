@@ -1,0 +1,45 @@
+import { adminAPI } from './api';
+
+/** The free plan refuses photos over 25 megapixels or 10MB. */
+const MAX_PIXELS = 24e6;
+const MAX_BYTES = 9.5 * 1024 * 1024;
+
+/** A photo straight off the camera is over the limit, so it is made smaller here first. */
+async function fitted(file) {
+    let picture;
+    try {
+        picture = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    } catch {
+        return file; // a kind this browser cannot open; the storage may still take it
+    }
+    const pixels = picture.width * picture.height;
+    if (pixels <= MAX_PIXELS && file.size <= MAX_BYTES) return file;
+    const scale = Math.min(1, Math.sqrt(MAX_PIXELS / pixels));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.floor(picture.width * scale);
+    canvas.height = Math.floor(picture.height * scale);
+    canvas.getContext('2d').drawImage(picture, 0, 0, canvas.width, canvas.height);
+    const smaller = await new Promise((done) => { canvas.toBlob(done, 'image/jpeg', 0.92); });
+    return smaller || file;
+}
+
+/** Straight from this computer to the photo storage, once our server has signed for it. */
+export async function uploadProductPhoto(file, token) {
+    const picture = await fitted(file);
+    const { cloudName, fields } = await adminAPI.products.signPhoto(token);
+    const body = new FormData();
+    body.append('file', picture, file.name);
+    for (const [key, value] of Object.entries(fields)) body.append(key, value);
+    const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, { method: 'POST', body });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.secure_url) throw new Error(`${file.name}: ${data?.error?.message || 'the upload failed'}`);
+    return { url: data.secure_url, width: data.width, height: data.height };
+}
+
+/** A small version for the dashboard, from wherever the photo is now. */
+export function thumb(url, width = 200) {
+    if (!url) return '';
+    if (url.includes('res.cloudinary.com')) return url.replace('/image/upload/', `/image/upload/c_limit,w_${width},f_auto,q_auto/`);
+    if (url.includes('cdn.shopify.com')) return `${url}${url.includes('?') ? '&' : '?'}width=${width}`;
+    return url;
+}

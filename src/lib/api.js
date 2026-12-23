@@ -350,6 +350,15 @@ export const adminAPI = {
     // was placed under. The server refuses a domain that cannot receive mail.
     setOrderEmail: (token, id, email) =>
         adminFetch(`/orders/${id}/email`, token, { method: 'POST', body: JSON.stringify({ email }) }),
+    products: {
+        list: (token) => adminFetch('/products', token),
+        copy: (token) => adminFetch('/products/copy', token, { method: 'POST' }),
+        reset: (token, id) => adminFetch(`/products/${id}/reset`, token, { method: 'POST' }),
+        create: (token, title) => adminFetch('/products', token, { method: 'POST', body: JSON.stringify({ title }) }),
+        update: (token, id, body) => adminFetch(`/products/${id}`, token, { method: 'PUT', body: JSON.stringify(body) }),
+        remove: (token, id) => adminFetch(`/products/${id}`, token, { method: 'DELETE' }),
+        signPhoto: (token) => adminFetch('/products/photo-signature', token, { method: 'POST' }),
+    },
     discounts: {
         list: (token) => adminFetch('/discounts', token),
         create: (token, body) => adminFetch('/discounts', token, { method: 'POST', body: JSON.stringify(body) }),

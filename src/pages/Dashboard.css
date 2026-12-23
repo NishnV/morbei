@@ -525,3 +525,31 @@
 /* ── Email tester ── */
 .em-subject { text-transform: none; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .em-result { margin-top: 1rem; }
+
+/* ── Products ── */
+.prod-warning { color: #d8c08a; }
+.prod-row { display: flex; gap: 1.5rem; }
+.prod-row > img, .prod-row > .nl-noimg { width: 84px; height: 105px; object-fit: cover; flex: none; background: #1a1a1a; }
+.prod-row-text { flex: 1; min-width: 0; }
+.prod-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.prod-photo img { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; display: block; background: #1a1a1a; margin-bottom: 0.4rem; }
+.prod-photo .nl-chosen-actions { justify-content: flex-start; }
+/* The file box itself is hidden from sight but not from the keyboard. */
+.prod-upload { display: inline-block; position: relative; margin-bottom: 0.75rem; }
+.prod-upload input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font-size: 0; }
+.prod-upload:focus-within { outline: 1px solid #fff; outline-offset: 2px; }
+.prod-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 3rem; margin-top: 2.5rem; }
+.prod-chart { font-family: ui-monospace, Menlo, monospace !important; white-space: pre; overflow-x: auto; }
+.prod-color { display: flex; align-items: center; gap: 1rem; margin-bottom: 0.9rem; max-width: 420px; }
+.prod-color input[type='color'] { width: 32px; height: 32px; padding: 0; border: 0.5px solid rgba(255, 255, 255, 0.4); background: none; cursor: pointer; flex: none; }
+.prod-scroll { overflow-x: auto; }
+.prod-sizes { margin-bottom: 1rem; }
+.prod-sizes .ret-note { min-width: 80px; width: 100%; text-transform: none; }
+.prod-size-actions { justify-content: flex-start; margin-bottom: 0.9rem; gap: 0.75rem; }
+/* Follows the page down: the form is long, and a SAVE at the very bottom
+   is easy to leave without pressing. */
+.prod-save { position: sticky; bottom: 0; background: #000; padding-bottom: 1.25rem; margin-top: 2rem; }
+
+@media (--mobile) {
+    .prod-columns { grid-template-columns: 1fr; gap: 0; }
+}

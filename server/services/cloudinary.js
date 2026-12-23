@@ -37,7 +37,13 @@ export const uploadsConfigured = Boolean(CLOUD_NAME && API_KEY && API_SECRET);
  * Cloudinary's scheme: sort the parameters by name, join as a query string,
  * append the API secret, and SHA-1 the result. `file`, `api_key`,
  * `resource_type` and `cloud_name` are excluded by their spec.
- *
+ */
+function sign(params) {
+    const toSign = Object.keys(params).sort().map((k) => `${k}=${params[k]}`).join('&');
+    return crypto.createHash('sha1').update(toSign + API_SECRET).digest('hex');
+}
+
+/**
  * Everything signed here is therefore fixed: a caller cannot move the upload
  * to another folder or swap the preset without invalidating the signature.
  */
@@ -50,12 +56,7 @@ export function signUpload() {
         upload_preset: UPLOAD_PRESET,
     };
 
-    const toSign = Object.keys(params)
-        .sort()
-        .map((k) => `${k}=${params[k]}`)
-        .join('&');
-
-    const signature = crypto.createHash('sha1').update(toSign + API_SECRET).digest('hex');
+    const signature = sign(params);
 
     return {
         cloudName: CLOUD_NAME,
@@ -65,4 +66,44 @@ export function signUpload() {
         timestamp: params.timestamp,
         signature,
     };
+}
+
+/* ── Product photos ── */
+
+const PRODUCT_FOLDER = 'morbei/products';
+
+/** For the dashboard's own uploads: pictures only, into the products folder. */
+export function signProductUpload() {
+    if (!uploadsConfigured) return null;
+    const params = {
+        allowed_formats: 'jpg,png,webp,avif,heic',
+        folder: PRODUCT_FOLDER,
+        timestamp: Math.floor(Date.now() / 1000),
+    };
+    return { cloudName: CLOUD_NAME, fields: { ...params, api_key: API_KEY, signature: sign(params) } };
+}
+
+/** Whether a photo address is one of ours, before it is stored against a product. */
+export function isProductPhoto(url) {
+    return typeof url === 'string' && url.length < 500
+        && url.startsWith(`https://res.cloudinary.com/${CLOUD_NAME}/image/upload/`)
+        && url.includes(`/${PRODUCT_FOLDER}/`) && !/[\s"'<>]/.test(url);
+}
+
+/**
+ * Have Cloudinary fetch a photo from another address. The name is fixed by
+ * the caller, so doing it twice replaces the file instead of adding a second.
+ */
+export async function storePhoto(sourceUrl, name) {
+    const params = { public_id: `${PRODUCT_FOLDER}/${name}`, timestamp: Math.floor(Date.now() / 1000) };
+    const body = new FormData();
+    for (const [k, v] of Object.entries({ ...params, api_key: API_KEY, signature: sign(params), file: sourceUrl })) {
+        body.append(k, v);
+    }
+    const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUD_NAME}/image/upload`, {
+        method: 'POST', body, signal: AbortSignal.timeout(60000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.secure_url) throw new Error(`Cloudinary ${res.status}: ${data?.error?.message || 'no answer'}`);
+    return { url: data.secure_url, width: data.width, height: data.height };
 }

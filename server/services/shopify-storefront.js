@@ -187,3 +187,27 @@ export async function createCustomerViaStorefront({ email, password, firstName, 
     }
     return body.data.customerCreate.customer;
 }
+
+/**
+ * Each product's colours as { label, hex }, by product id. Read here rather
+ * than from the Admin API because the shop itself already reads them this
+ * way, so the access is known to be there.
+ */
+export async function productColours() {
+    const res = await fetch(`https://${SHOPIFY_DOMAIN}/api/${SHOPIFY_API_VERSION}/graphql.json`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Shopify-Storefront-Access-Token': STOREFRONT_TOKEN },
+        body: JSON.stringify({ query: `{ products(first: 250) { nodes { id
+            metafield(namespace: "shopify", key: "color-pattern") {
+                references(first: 10) { nodes { ... on Metaobject { fields { key value } } } } } } } }` }),
+        signal: AbortSignal.timeout(20000),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || body.errors) {
+        throw new Error(`Storefront colours failed: ${res.status} ${JSON.stringify(body.errors || '').slice(0, 200)}`);
+    }
+    return new Map(body.data.products.nodes.map((p) => [p.id, (p.metafield?.references?.nodes || []).map((m) => {
+        const field = (key) => (m.fields || []).find((f) => f.key === key)?.value || '';
+        return { label: field('label'), hex: field('color') };
+    })]));
+}

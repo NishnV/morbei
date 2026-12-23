@@ -4,6 +4,7 @@ import AdminOrders from './AdminOrders';
 import AdminFeedback from './AdminFeedback';
 import AdminNewsletter from './AdminNewsletter';
 import AdminDiscounts from './AdminDiscounts';
+import AdminProducts from './AdminProducts';
 import AdminPasswords from './AdminPasswords';
 import AdminEmails from './AdminEmails';
 import { adminAPI } from '../lib/api';
@@ -113,7 +114,7 @@ const Dashboard = () => {
             <div className="dash-head">
                 <h1 className="dash-title">{view.toUpperCase()}</h1>
                 <div className="dash-range">
-                    {['funnel', 'returns', 'orders', 'feedback', 'newsletter', 'discounts', 'passwords', 'emails'].map((v) => (
+                    {['funnel', 'returns', 'orders', 'products', 'feedback', 'newsletter', 'discounts', 'passwords', 'emails'].map((v) => (
                         <button
                             key={v}
                             className={`dash-range-btn${view === v ? ' is-active' : ''}`}
@@ -133,6 +134,7 @@ const Dashboard = () => {
 
             {view === 'returns' && <AdminReturns token={token} />}
             {view === 'orders' && <AdminOrders token={token} />}
+            {view === 'products' && <AdminProducts token={token} />}
             {view === 'feedback' && <AdminFeedback token={token} />}
             {view === 'newsletter' && <AdminNewsletter token={token} />}
             {view === 'discounts' && <AdminDiscounts token={token} />}

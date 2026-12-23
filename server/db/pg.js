@@ -378,6 +378,71 @@ export async function initDB() {
         CREATE UNIQUE INDEX IF NOT EXISTS customer_addresses_one_default
             ON customer_addresses (user_id) WHERE is_default;
 
+        -- The catalogue, on its way out of Shopify; see services/catalogue.js.
+        -- shopify_id stays on every row because orders, returns, bags and
+        -- wishlists already refer to products by it. edited_at is set by the
+        -- first change made in our dashboard, and a later copy from Shopify
+        -- then leaves everything but the stock alone.
+        CREATE TABLE IF NOT EXISTS products (
+            id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            shopify_id TEXT UNIQUE,
+            handle TEXT UNIQUE NOT NULL,
+            title TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'hidden' CHECK (status IN ('active', 'hidden')),
+            description_html TEXT NOT NULL DEFAULT '',
+            vendor TEXT NOT NULL DEFAULT '',
+            product_type TEXT NOT NULL DEFAULT '',
+            tags JSONB NOT NULL DEFAULT '[]',
+            seo_title TEXT NOT NULL DEFAULT '',
+            seo_description TEXT NOT NULL DEFAULT '',
+            details JSONB NOT NULL DEFAULT '{}',
+            colors JSONB NOT NULL DEFAULT '[]',
+            version INTEGER NOT NULL DEFAULT 1,
+            copied_at TIMESTAMPTZ,
+            edited_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS product_variants (
+            id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+            shopify_id TEXT UNIQUE,
+            size TEXT NOT NULL DEFAULT '',
+            color TEXT NOT NULL DEFAULT '',
+            price_paise BIGINT NOT NULL CHECK (price_paise >= 0),
+            compare_at_paise BIGINT,
+            stock INTEGER NOT NULL DEFAULT 0,
+            oversell BOOLEAN NOT NULL DEFAULT false,
+            sku TEXT NOT NULL DEFAULT '',
+            position INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_product_variants_product ON product_variants (product_id);
+        -- url is NULL until the photo is in our own storage.
+        CREATE TABLE IF NOT EXISTS product_images (
+            id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+            shopify_id TEXT,
+            source_url TEXT,
+            url TEXT,
+            alt TEXT NOT NULL DEFAULT '',
+            width INTEGER,
+            height INTEGER,
+            position INTEGER NOT NULL DEFAULT 0,
+            UNIQUE (product_id, shopify_id)
+        );
+        CREATE TABLE IF NOT EXISTS collections (
+            id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            shopify_id TEXT UNIQUE,
+            handle TEXT UNIQUE NOT NULL,
+            title TEXT NOT NULL,
+            description_html TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS collection_products (
+            collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+            product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (collection_id, product_id)
+        );
+
         -- Our own discount codes; see services/discount.js. value is a
         -- percentage, or paise when kind is 'amount'.
         CREATE TABLE IF NOT EXISTS discount_codes (

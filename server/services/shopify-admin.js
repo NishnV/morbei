@@ -845,3 +845,57 @@ export async function listMarketingConsent() {
     }
     throw new Error('Shopify customer list did not end after 200 pages');
 }
+
+/**
+ * The whole catalogue, for copying into our own database.
+ *
+ * Every list inside a product is checked for a next page and refuses rather
+ * than carrying on: a copy that quietly left out the last few sizes would
+ * look finished.
+ */
+export async function readCatalogue() {
+    const whole = (list, what) => {
+        if (list.pageInfo.hasNextPage) throw new Error(`Shopify has more ${what} than one read returns`);
+        return list.nodes;
+    };
+
+    const products = [];
+    let after = null;
+    do {
+        const { products: page } = await adminGraphql(
+            `query($after: String) { products(first: 3, after: $after, sortKey: CREATED_AT) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                    id handle title descriptionHtml vendor productType tags status createdAt
+                    seo { title description }
+                    metafields(first: 30, namespace: "custom") { pageInfo { hasNextPage } nodes { key value } }
+                    variants(first: 60) { pageInfo { hasNextPage } nodes {
+                        id sku price compareAtPrice inventoryQuantity inventoryPolicy
+                        selectedOptions { name value }
+                    } }
+                    media(first: 40) { pageInfo { hasNextPage } nodes {
+                        id alt ... on MediaImage { image { url width height } }
+                    } }
+                } } }`,
+            { after }
+        );
+        for (const p of page.nodes) {
+            products.push({
+                ...p,
+                metafields: whole(p.metafields, `details on ${p.title}`),
+                variants: whole(p.variants, `sizes on ${p.title}`),
+                media: whole(p.media, `photos on ${p.title}`),
+            });
+        }
+        after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+    } while (after);
+
+    const data = await adminGraphql(`{ collections(first: 25) {
+        pageInfo { hasNextPage }
+        nodes { id handle title descriptionHtml products(first: 250) { pageInfo { hasNextPage } nodes { id } } }
+    } }`);
+    const collections = whole(data.collections, 'collections').map((c) => ({
+        ...c, productIds: whole(c.products, `products in ${c.title}`).map((p) => p.id),
+    }));
+    return { products, collections };
+}
