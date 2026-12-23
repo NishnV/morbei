@@ -318,8 +318,11 @@ export const adminAPI = {
             method: 'POST',
             body: JSON.stringify({ action, note, variantId, ...extras }),
         }),
-    // The exchange picker: products by name, then one product's variants
-    // with stock and price.
+    // What to send for an exchange into another product: the customer's own
+    // choice, or the one their comment names.
+    replacement: (token, id) => adminFetch(`/returns/${id}/replacement`, token),
+    // The fallback when neither is known: products by name, then one
+    // product's variants with stock and price.
     exchangeProducts: (token, q) => adminFetch(`/exchange-products?q=${encodeURIComponent(q || '')}`, token),
     exchangeVariants: (token, productId) =>
         adminFetch(`/exchange-products/${encodeURIComponent(String(productId).split('/').pop())}`, token),

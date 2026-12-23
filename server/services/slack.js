@@ -188,7 +188,7 @@ export async function notifySlackReturn(r) {
         `*Order:* #${slackEscape(r.orderNumber)}`,
         `*Item:* ${slackEscape(r.product)}`,
         `*Reason:* ${r.reasons.map((x) => slackEscape(REASON_LABELS[x] || x)).join(', ')}`,
-        `*Wants:* ${slackEscape(RESOLUTION_LABELS[r.resolution] || r.resolution)}`,
+        `*Wants:* ${slackEscape(RESOLUTION_LABELS[r.resolution] || r.resolution)}${r.wants ? `: ${slackEscape(r.wants)}` : ''}`,
         `*From:* ${slackEscape(r.email)}`,
         r.mediaCount ? `*Media:* ${r.mediaCount} file(s) attached` : '*Media:* none',
     ];

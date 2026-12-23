@@ -745,12 +745,8 @@ function variantImage(product, variant) {
 }
 
 /**
- * One product's variants, for the dashboard's exchange picker.
- *
- * An exchange for a different product is described by the customer in
- * words, so a person picks the replacement. This used to mean pasting a raw
- * variant id; now they pick a product and then one of these. Stock and price
- * are read fresh, by the same rule the exchange itself applies.
+ * One product's variants with stock and price, read fresh and by the same
+ * rule the exchange itself applies.
  */
 export async function exchangeChoices(productId) {
     let product;
@@ -769,6 +765,9 @@ export async function exchangeChoices(productId) {
         variants: (product.variants || []).map((v) => ({
             id: String(v.id),
             label: variantLabel(product, v),
+            options: (product.options || [])
+                .map((o, i) => ({ name: o?.name, value: v[`option${i + 1}`] }))
+                .filter((o) => o.name && o.value),
             pricePaise: Math.round(Number(v.price) * 100),
             available: sellable(v),
             image: variantImage(product, v),
@@ -806,6 +805,87 @@ export async function resolveChosenVariant(variantId) {
         return { error: `${product.title} is out of stock in ${variantLabel(product, variant)}. Choose another.` };
     }
     return { variant, product };
+}
+
+/** The replacement a customer chose on the form, with its product. */
+export async function replacementByVariant(variantId) {
+    let productId;
+    try {
+        productId = (await getVariant(variantId))?.product_id;
+    } catch (err) {
+        if (err.status !== 404) throw err;
+    }
+    const product = productId ? await exchangeChoices(productId) : null;
+    const variant = product?.variants.find((v) => v.id === String(variantId)) || null;
+    return variant ? { product, variant } : null;
+}
+
+const SIZE_WORDS = [
+    ['extra extra small', 'xxs'], ['extra small', 'xs'], ['extra extra large', 'xxl'],
+    ['extra large', 'xl'], ['small', 's'], ['medium', 'm'], ['large', 'l'],
+];
+
+/** Lowercase words. Apostrophes are dropped first, so "it's" is not an "s". */
+function wordsOf(text) {
+    return String(text || '').toLowerCase().replace(/['\u2019]/g, '')
+        .replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+}
+
+/**
+ * Which product a customer's sentence names: "Donna tailored top medium
+ * size" is the Donna Tailored Top. A full title wins; failing that, most of
+ * one title and no other as close. Two equal candidates is no answer.
+ */
+export function matchTitle(text, products) {
+    const said = new Set(wordsOf(text));
+    const scored = products
+        .map((p) => {
+            const title = wordsOf(p.title);
+            const hits = title.filter((w) => said.has(w)).length;
+            return { p, hits, score: title.length ? hits / title.length : 0 };
+        })
+        .filter((x) => x.score === 1 || (x.hits >= 2 && x.score >= 0.6))
+        .sort((a, b) => b.score - a.score || b.hits - a.hits);
+    const [first, second] = scored;
+    if (!first) return null;
+    if (second && second.score === first.score && second.hits === first.hits) return null;
+    return first.p;
+}
+
+/** The one variant the sentence describes, or null when it could be several. */
+export function matchVariant(text, variants) {
+    let sentence = ` ${wordsOf(text).join(' ')} `;
+    for (const [word, size] of SIZE_WORDS) sentence = sentence.replaceAll(` ${word} `, ` ${size} `);
+    let left = variants;
+    for (const name of new Set(variants.flatMap((v) => v.options.map((o) => o.name)))) {
+        const valueOf = (v) => v.options.find((o) => o.name === name)?.value;
+        const named = [...new Set(left.map(valueOf).filter(Boolean))]
+            .filter((value) => sentence.includes(` ${wordsOf(value).join(' ')} `));
+        if (named.length === 1) left = left.filter((v) => valueOf(v) === named[0]);
+    }
+    return left.length === 1 ? left[0] : null;
+}
+
+/**
+ * The replacement named in a comment, for requests from when the form had
+ * no product to choose. Only ever a suggestion: it is shown on the dashboard
+ * and a person sends it. `returning` is left out of the running, since
+ * people name the piece they are sending back as well.
+ */
+export async function replacementFromWords(text, returning) {
+    if (!wordsOf(text).length) return null;
+    const data = await adminGraphql(
+        `{ products(first: 250, query: "status:active") { nodes { id title } } }`
+    );
+    const back = wordsOf(returning).join(' ');
+    const products = (data?.products?.nodes || []).filter((p) => wordsOf(p.title).join(' ') !== back);
+    const match = matchTitle(text, products);
+    const product = match ? await exchangeChoices(gidToNumeric(match.id)) : null;
+    if (!product) return null;
+    // The product's own name is taken out first: a word in it is not a size.
+    const title = new Set(wordsOf(product.title));
+    const rest = wordsOf(text).filter((w) => !title.has(w)).join(' ');
+    return { product, variant: matchVariant(rest, product.variants) };
 }
 
 /**

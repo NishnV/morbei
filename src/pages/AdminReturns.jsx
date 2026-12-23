@@ -58,19 +58,35 @@ function priceGap(paidPaise, pricePaise) {
 }
 
 /**
- * Choose the replacement for an "exchange for another product" return: find
- * the product by name, then pick its size. The form no longer offers that
- * kind of exchange, but requests raised before it was withdrawn are still
- * honoured, and the customer named what they want in the comments.
+ * What goes out on an "exchange for another product" return.
+ *
+ * The customer has already said, so it is shown rather than asked: their
+ * choice from the form, or on older requests the product their comment
+ * names. Searching by hand is only for when neither gives an answer, the
+ * piece has sold out, or a comment was read wrongly.
+ *
+ * `pick` is undefined until looked up, and null when there is nothing to show.
  */
-const ExchangePicker = ({ token, paidPaise, pick, onPick }) => {
+const Replacement = ({ token, returnId, paidPaise, pick, onPick }) => {
     const [q, setQ] = useState('');
     const [results, setResults] = useState(null);
     const [error, setError] = useState('');
     const [loadingProduct, setLoadingProduct] = useState(false);
 
+    const lookingUp = pick === undefined;
     useEffect(() => {
-        if (pick) return undefined;
+        if (!lookingUp) return undefined;
+        let live = true;
+        adminAPI.replacement(token, returnId)
+            .then(({ replacement }) => { if (live) onPick(replacement || null); })
+            .catch((err) => { if (live) { setError(err.message); onPick(null); } });
+        return () => { live = false; };
+        // onPick is a new function every render; the lookup runs once.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [lookingUp, token, returnId]);
+
+    useEffect(() => {
+        if (pick !== null) return undefined;
         let live = true;
         const t = setTimeout(async () => {
             try {
@@ -98,20 +114,39 @@ const ExchangePicker = ({ token, paidPaise, pick, onPick }) => {
         }
     };
 
+    if (lookingUp) {
+        return <div className="ret-pick"><p className="dash-note">FINDING WHAT THEY ASKED FOR…</p></div>;
+    }
+
     if (pick) {
-        const { product, variant } = pick;
-        const gap = variant ? priceGap(paidPaise, variant.pricePaise) : null;
+        const { product, variant, source } = pick;
+        // Settled: one named item, in stock. Nothing left to choose.
+        const settled = Boolean(source && variant?.available);
+        const asksFor = source && variant && !variant.available;
+        const gap = variant?.available ? priceGap(paidPaise, variant.pricePaise) : null;
         const image = thumb(variant?.image || product.image, 200);
         return (
             <div className="ret-pick">
-                <span className="ret-pick-label">SEND INSTEAD</span>
+                <span className="ret-pick-label">
+                    {source === 'customer' && 'THE CUSTOMER CHOSE'}
+                    {source === 'comments' && 'THE CUSTOMER ASKED FOR — READ FROM THEIR COMMENT'}
+                    {!source && 'SEND INSTEAD'}
+                </span>
                 <div className="ret-pick-chosen">
                     {image ? <img src={image} alt="" /> : <span className="ret-pick-noimg" />}
                     <div className="ret-pick-body">
-                        <span className="ret-pick-title">{product.title}</span>
-                        <select
+                        <span className="ret-pick-title">
+                            {product.title}{settled ? ` — ${variant.label}` : ''}
+                        </span>
+                        {asksFor && (
+                            <p className="ret-pick-warn">
+                                {variant.label} IS OUT OF STOCK. REFUND THEM, OR AGREE ANOTHER SIZE OR
+                                PRODUCT WITH THEM AND CHOOSE IT HERE.
+                            </p>
+                        )}
+                        {!settled && <select
                             className="ret-note ret-pick-select"
-                            value={variant?.id || ''}
+                            value={variant?.available ? variant.id : ''}
                             onChange={(e) => onPick({
                                 product,
                                 variant: product.variants.find((v) => v.id === e.target.value) || null,
@@ -123,8 +158,8 @@ const ExchangePicker = ({ token, paidPaise, pick, onPick }) => {
                                     {v.label} — {rs(v.pricePaise)}{v.available ? '' : ' — OUT OF STOCK'}
                                 </option>
                             ))}
-                        </select>
-                        {variant && (
+                        </select>}
+                        {variant?.available && (
                             <span className="ret-pick-price">
                                 THEY PAID {rs(paidPaise)} · THIS IS {rs(variant.pricePaise)}
                             </span>
@@ -146,9 +181,12 @@ const ExchangePicker = ({ token, paidPaise, pick, onPick }) => {
                             </p>
                         )}
                     </div>
-                    <button type="button" className="ret-btn ret-btn--ghost" onClick={() => onPick(null)}>
-                        CHANGE
-                    </button>
+                    {/* The customer's own choice needs no second opinion. */}
+                    {!(settled && source === 'customer') && (
+                        <button type="button" className="ret-btn ret-btn--ghost" onClick={() => onPick(null)}>
+                            CHANGE
+                        </button>
+                    )}
                 </div>
             </div>
         );
@@ -156,7 +194,7 @@ const ExchangePicker = ({ token, paidPaise, pick, onPick }) => {
 
     return (
         <div className="ret-pick">
-            <span className="ret-pick-label">SEND INSTEAD — FIND WHAT THEY ASKED FOR</span>
+            <span className="ret-pick-label">CHOOSE WHAT TO SEND</span>
             <input
                 className="ret-note ret-pick-search"
                 placeholder="SEARCH PRODUCTS BY NAME"
@@ -195,9 +233,8 @@ const AdminReturns = ({ token }) => {
     const [error, setError] = useState('');
     const [busyId, setBusyId] = useState(null);
     const [notes, setNotes] = useState({});
-    // Only needed for an exchange of a different product, where the customer
-    // described what they want in words and a person has to resolve it:
-    // { product, variant } from the picker, per return.
+    // What will be sent, per return, on an exchange for another product:
+    // { product, variant, source }. See Replacement.
     const [picks, setPicks] = useState({});
     // Carrier and tracking for the journey back, whether we booked the pickup
     // or the customer posted it and told us the number.
@@ -233,7 +270,7 @@ const AdminReturns = ({ token }) => {
             try {
                 await adminAPI.act(token, id, action, notes[id] || '', variantId, extras);
             } catch (err) {
-                // The server's own price check. It catches what the picker
+                // The server's own price check. It catches what the card
                 // cannot: a size priced above the one bought, or a price that
                 // changed while this page was open.
                 if (!err.data?.priceDifference || extras.acceptPriceDifference) throw err;
@@ -252,7 +289,7 @@ const AdminReturns = ({ token }) => {
 
     const sendReplacement = (r) => {
         const pick = picks[r.id];
-        if (r.resolution === 'exchange_product' && !pick?.variant) return;
+        if (r.resolution === 'exchange_product' && !pick?.variant?.available) return;
         const what = pick?.variant
             ? `${pick.product.title} — ${pick.variant.label}`
             : `${r.product} in size ${r.exchangeSize}`;
@@ -299,6 +336,7 @@ const AdminReturns = ({ token }) => {
 
                     <dl className="ret-meta">
                         <div><dt>WANTS</dt><dd>{RESOLUTION_LABELS[r.resolution] || r.resolution}</dd></div>
+                        {r.exchangeLabel && <div><dt>WANTS INSTEAD</dt><dd>{r.exchangeLabel}</dd></div>}
                         <div><dt>REASON</dt><dd>{r.reasons.map((x) => REASON_LABELS[x] || x).join(', ')}</dd></div>
                         {/* Both halves of the swap, side by side. "WANTS SIZE L"
                             on its own says nothing about whether that is a size
@@ -372,10 +410,11 @@ const AdminReturns = ({ token }) => {
                     {r.adminNote && <p className="ret-text ret-text--dim">NOTE: {r.adminNote}</p>}
 
                     {r.status === 'received' && r.resolution === 'exchange_product' && (
-                        <ExchangePicker
+                        <Replacement
                             token={token}
+                            returnId={r.id}
                             paidPaise={r.paidUnitPaise}
-                            pick={picks[r.id] || null}
+                            pick={picks[r.id]}
                             onPick={(pick) => setPicks((p) => ({ ...p, [r.id]: pick }))}
                         />
                     )}
@@ -471,9 +510,7 @@ const AdminReturns = ({ token }) => {
                                 <button
                                     className="ret-btn"
                                     disabled={busyId === r.id
-                                        || (r.resolution === 'exchange_product' && !picks[r.id]?.variant)}
-                                    title={r.resolution === 'exchange_product' && !picks[r.id]?.variant
-                                        ? 'Choose the replacement above first' : ''}
+                                        || (r.resolution === 'exchange_product' && !picks[r.id]?.variant?.available)}
                                     onClick={() => sendReplacement(r)}
                                 >
                                     SEND {r.exchangeSize ? `SIZE ${r.exchangeSize}` : 'REPLACEMENT'}

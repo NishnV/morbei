@@ -6,7 +6,7 @@ import { createDraftOrder, completeDraftOrder, getOrder, gidToNumeric, findSibli
     refundOrderLine,
     listOrdersTracking, markFulfillmentDelivered, lineDetailsForVariant,
     setOrderEmail, searchProducts, exchangeChoices, resolveChosenVariant,
-    variantLabel } from '../services/shopify-admin.js';
+    replacementByVariant, replacementFromWords, variantLabel } from '../services/shopify-admin.js';
 import { primeTracking, invalidateTracking } from '../services/order-tracking.js';
 import { recipientFor } from '../services/recipient.js';
 import { domainAcceptsMail } from '../services/email-domain.js';
@@ -707,6 +707,8 @@ router.get('/returns', async (req, res) => {
                 // compare the replacement's price against.
                 paidUnitPaise: r.order_id ? unitPricePaise(r.order_items, r.variant_id) : null,
                 exchangeSent: r.exchange_sent,
+                // The product they chose on the form, for an exchange.
+                exchangeLabel: r.exchange_label,
                 refundedPaise: r.refund_amount_paise ? Number(r.refund_amount_paise) : null,
                 refundId: r.refund_id,
                 // Null means Shopify was never told — the refund and the
@@ -727,9 +729,34 @@ router.get('/returns', async (req, res) => {
 });
 
 /**
- * The exchange picker. An exchange for a different product is described by
- * the customer in words, so a person chooses what to send: a product from
- * this search, then one of its variants.
+ * What to send for an exchange into another product, so nobody has to look
+ * it up: the variant the customer chose on the form, or, on older requests,
+ * the one their comment names. `replacement` is null when neither answers.
+ */
+router.get('/returns/:id/replacement', async (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isFinite(id)) return res.status(400).json({ error: 'Bad request' });
+    try {
+        const row = await get('SELECT * FROM returns WHERE id = $1', [id]);
+        if (!row) return res.status(404).json({ error: 'Return not found' });
+        if (row.resolution !== 'exchange_product') return res.json({ replacement: null });
+        if (row.exchange_variant_id) {
+            const chosen = await replacementByVariant(row.exchange_variant_id);
+            return res.json({ replacement: chosen && { ...chosen, source: 'customer' } });
+        }
+        // The form asked for it in the comments; the other box is a fallback.
+        const named = await replacementFromWords(row.comments, row.product_title)
+            || await replacementFromWords(row.details, row.product_title);
+        res.json({ replacement: named && { ...named, source: 'comments' } });
+    } catch (err) {
+        console.error(`replacement lookup failed for return ${id}:`, err.message);
+        res.status(502).json({ error: 'Could not reach Shopify to look up the replacement.' });
+    }
+});
+
+/**
+ * The fallback, for when the replacement is not known or has sold out: a
+ * product from this search, then one of its variants.
  */
 router.get('/exchange-products', async (req, res) => {
     try {
@@ -987,16 +1014,16 @@ router.post('/returns/:id', async (req, res) => {
             const order = await get('SELECT * FROM orders WHERE id = $1', [row.order_id]);
             if (!order) return res.status(400).json({ error: 'Original order not found.' });
 
-            // The admin may name a variant directly — only on an exchange for
-            // a different product. That option is no longer offered on the
-            // form, but requests raised before it was withdrawn are still
-            // being honoured, and the customer described what they want in
-            // words, so a person picks it. A size exchange sends the size the
-            // customer chose, and nothing else.
-            const override = req.body?.variantId ? String(req.body.variantId) : null;
-            if (override && row.resolution !== 'exchange_product') {
+            // For another product, send what the dashboard showed and a
+            // person confirmed; failing that, what the customer chose on the
+            // form. A comment is never acted on by itself. A size exchange
+            // sends the size the customer chose, and nothing else.
+            if (req.body?.variantId && row.resolution !== 'exchange_product') {
                 return res.status(400).json({ error: 'A size exchange sends the size the customer chose.' });
             }
+            const override = row.resolution === 'exchange_product'
+                ? String(req.body?.variantId || row.exchange_variant_id || '') || null
+                : null;
             let variantId = override ? gidToNumeric(override) : null;
             if (override && !(variantId > 0)) return res.status(400).json({ error: 'That is not a variant id.' });
             let label = null;

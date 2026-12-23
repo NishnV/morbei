@@ -4,7 +4,7 @@ import { notifySlackError, notifySlackReturn } from '../services/slack.js';
 import { authenticate, optionalAuthenticate } from '../middleware/auth.js';
 import { sendReturnUpdate } from '../services/email.js';
 import { signUpload, uploadsConfigured } from '../services/cloudinary.js';
-import { sizeOptionsForVariant } from '../services/shopify-admin.js';
+import { sizeOptionsForVariant, resolveChosenVariant, variantLabel } from '../services/shopify-admin.js';
 
 const router = Router();
 
@@ -27,9 +27,7 @@ const router = Router();
 const REASONS = new Set([
     'size_fit', 'damaged', 'wrong_product', 'quality', 'not_as_expected', 'other',
 ]);
-// exchange_product is no longer offered: an exchange is the same piece in
-// another size. Rows raised before keep the value; new ones are refused.
-const RESOLUTIONS = new Set(['refund', 'exchange_size']);
+const RESOLUTIONS = new Set(['refund', 'exchange_size', 'exchange_product']);
 
 const RETURN_WINDOW_DAYS = 7;   // Matches the Returns policy page.
 
@@ -338,6 +336,38 @@ router.post('/', optionalAuthenticate, async (req, res) => {
             }
         }
 
+        // Another product is chosen on the form, down to the size, and kept
+        // as the exact variant. It used to be a sentence in the comments,
+        // which left whoever sent the replacement to work out what it was.
+        let exchangeVariantId = null;
+        let exchangeLabel = null;
+        if (resolution === 'exchange_product') {
+            exchangeVariantId = String(b.exchangeVariantId || '').split('/').pop();
+            if (!/^[0-9]{1,20}$/.test(exchangeVariantId)) {
+                return res.status(400).json({ error: 'Please choose the product and size you would like instead.' });
+            }
+            let found = null;
+            try {
+                found = await resolveChosenVariant(exchangeVariantId);
+            } catch (err) {
+                // Our outage, not their problem: taken as chosen, and checked
+                // again before anything is sent.
+                console.error('exchange product check failed:', err.message);
+            }
+            if (found?.error) {
+                return res.status(400).json({ error: 'That product or size is no longer available. Please choose another.' });
+            }
+            if (found) {
+                const returning = String(item.variantId).split('/').pop();
+                if (found.product.variants.some((v) => String(v.id) === returning)) {
+                    return res.status(400).json({
+                        error: 'That is the product you are returning. Choose "Exchange for another size" instead.',
+                    });
+                }
+                exchangeLabel = `${found.product.title} — ${variantLabel(found.product, found.variant)}`;
+            }
+        }
+
         const media = cleanMedia(b.media);
         // Photographs are what make a damage claim reviewable without posting
         // the item back first, so they are required for exactly those reasons.
@@ -349,8 +379,9 @@ router.post('/', optionalAuthenticate, async (req, res) => {
         const inserted = await run(
             `INSERT INTO returns
                (order_id, shopify_order_number, email, full_name, phone, variant_id,
-                product_title, reasons, details, resolution, comments, media, exchange_size, declaration)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,true)
+                product_title, reasons, details, resolution, comments, media, exchange_size,
+                exchange_variant_id, exchange_label, declaration)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,true)
              ON CONFLICT (order_id, variant_id)
                WHERE status IN ('requested', 'approved') DO NOTHING
              RETURNING id`,
@@ -359,6 +390,7 @@ router.post('/', optionalAuthenticate, async (req, res) => {
                 str(b.fullName, 120), str(b.phone, 40), item.variantId,
                 str(item.title, 200), JSON.stringify(reasons), str(b.details, 2000),
                 resolution, str(b.comments, 2000), JSON.stringify(media), exchangeSize,
+                exchangeVariantId, exchangeLabel,
             ]
         );
 
@@ -385,6 +417,7 @@ router.post('/', optionalAuthenticate, async (req, res) => {
             product: item.title,
             reasons,
             resolution,
+            wants: exchangeLabel || (exchangeSize ? `Size ${exchangeSize}` : null),
             email: order.user_email,
             mediaCount: media.length,
             outsideWindow: !el.eligible,
