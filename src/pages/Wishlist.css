@@ -79,6 +79,7 @@
 
 .wishlist-img-wrapper {
     position: relative;
+    background: #111;
     aspect-ratio: 3/4;
     overflow: hidden;
 }

@@ -231,7 +231,8 @@ const AdminOrders = ({ token }) => {
                         {o.items.map((i, idx) => (
                             <div key={idx} className="ord-item">
                                 {i.image
-                                    ? <img className="ord-item-img" src={shopifyImage(i.image, 120)} alt="" loading="lazy" decoding="async" />
+                                    ? <img className="ord-item-img" src={shopifyImage(i.image, 120)} alt="" loading="lazy" decoding="async"
+                                        onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />
                                     : <span className="ord-item-img ord-item-img--none" />}
                                 <span className="ord-item-text">
                                     <strong>{i.title}</strong>

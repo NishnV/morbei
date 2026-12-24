@@ -67,11 +67,13 @@ function save(map) {
 
 loadEnvFile();
 
+// Only a 404 means Shopify still has them. After any other failure, Shopify's
+// could be older than the ones already here.
 if (process.env.VITE_API_URL) {
-    const own = await fetch(`${process.env.VITE_API_URL}/site-photos`, { signal: AbortSignal.timeout(10000) })
-        .then((res) => (res.ok ? res.json() : null))
+    const res = await fetch(`${process.env.VITE_API_URL}/site-photos`, { signal: AbortSignal.timeout(10000) })
         .catch(() => null);
-    if (own && Object.keys(own.photos).length) save(own.photos);
+    if (res?.ok) save((await res.json()).photos);
+    if (res?.status !== 404) bail(`our server answered ${res?.status ?? 'nothing'}`);
 }
 
 const domain = process.env.VITE_SHOPIFY_STORE_DOMAIN;

@@ -1,62 +1,62 @@
 {
   "home-hero": {
-    "url": "https://cdn.shopify.com/s/files/1/0740/8159/9662/files/IMG_5758.jpg._enhance.jpg?v=1787551636",
+    "url": "https://res.cloudinary.com/joecx74q/image/upload/v1798145616/morbei/site/home-hero.jpg",
     "alt": "",
-    "width": 6693,
-    "height": 3765
-  },
-  "home-editorial-left": {
-    "url": "https://cdn.shopify.com/s/files/1/0740/8159/9662/files/IMG_5765.jpg._comp_exp.jpg?v=1787550081",
-    "alt": "",
-    "width": 4244,
-    "height": 5306
-  },
-  "home-editorial-right": {
-    "url": "https://cdn.shopify.com/s/files/1/0740/8159/9662/files/IMG_5734.jpg._edit.jpg?v=1787546065",
-    "alt": "",
-    "width": 4251,
-    "height": 5313
+    "width": 4000,
+    "height": 2250
   },
   "home-category-dresses": {
-    "url": "https://cdn.shopify.com/s/files/1/0740/8159/9662/files/IMG_5748.jpg_crop.jpg?v=1787549147",
+    "url": "https://res.cloudinary.com/joecx74q/image/upload/v1798145615/morbei/site/home-category-dresses.jpg",
     "alt": "",
     "width": 3472,
     "height": 4339
   },
-  "home-category-tops": {
-    "url": "https://cdn.shopify.com/s/files/1/0740/8159/9662/files/IMG_5737_JPG.jpg?v=1787513559",
+  "home-editorial-right": {
+    "url": "https://res.cloudinary.com/joecx74q/image/upload/v1798145615/morbei/site/home-editorial-right.jpg",
     "alt": "",
-    "width": 4212,
-    "height": 5265
-  },
-  "home-category-bottoms": {
-    "url": "https://cdn.shopify.com/s/files/1/0740/8159/9662/files/IMG_5762.jpg?v=1787514224",
-    "alt": "",
-    "width": 2679,
-    "height": 3349
-  },
-  "about-design": {
-    "url": "https://cdn.shopify.com/s/files/1/0740/8159/9662/files/DSC01148.jpg?v=1787568887",
-    "alt": "",
-    "width": 2624,
-    "height": 3936
+    "width": 4251,
+    "height": 5313
   },
   "about-craft": {
-    "url": "https://cdn.shopify.com/s/files/1/0740/8159/9662/files/DSC01173.jpg?v=1787569000",
+    "url": "https://res.cloudinary.com/joecx74q/image/upload/v1798145626/morbei/site/about-craft.jpg",
     "alt": "",
     "width": 1604,
     "height": 2246
   },
+  "home-category-tops": {
+    "url": "https://res.cloudinary.com/joecx74q/image/upload/v1798145623/morbei/site/home-category-tops.jpg",
+    "alt": "",
+    "width": 4212,
+    "height": 5265
+  },
+  "about-design": {
+    "url": "https://res.cloudinary.com/joecx74q/image/upload/v1798145625/morbei/site/about-design.jpg",
+    "alt": "",
+    "width": 2624,
+    "height": 3936
+  },
+  "home-category-bottoms": {
+    "url": "https://res.cloudinary.com/joecx74q/image/upload/v1798145625/morbei/site/home-category-bottoms.jpg",
+    "alt": "",
+    "width": 2679,
+    "height": 3349
+  },
   "about-standards": {
-    "url": "https://cdn.shopify.com/s/files/1/0740/8159/9662/files/DSC01097.jpg?v=1787569084",
+    "url": "https://res.cloudinary.com/joecx74q/image/upload/v1798145635/morbei/site/about-standards.jpg",
     "alt": "",
     "width": 1874,
     "height": 2624
   },
   "account-side": {
-    "url": "https://cdn.shopify.com/s/files/1/0740/8159/9662/files/IMG_5742.png?v=1787585628",
+    "url": "https://res.cloudinary.com/joecx74q/image/upload/v1798145635/morbei/site/account-side.jpg",
     "alt": "",
     "width": 3521,
     "height": 4401
+  },
+  "home-editorial-left": {
+    "url": "https://res.cloudinary.com/joecx74q/image/upload/v1/morbei/site/home-editorial-left.jpg",
+    "alt": "",
+    "width": 4244,
+    "height": 5306
   }
 }
