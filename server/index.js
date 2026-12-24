@@ -26,6 +26,9 @@ import emailsAdminRoutes from './routes/emails-admin.js';
 import productsAdminRoutes from './routes/products-admin.js';
 import catalogueRoutes from './routes/catalogue.js';
 import { startCatalogueSync } from './services/catalogue.js';
+import sitePhotosRoutes from './routes/site-photos.js';
+import sitePhotosAdminRoutes from './routes/site-photos-admin.js';
+import { startOldPhotos } from './services/site-photos.js';
 import { startBackups, backupStatus } from './services/backup.js';
 import accountRoutes from './routes/account.js';
 import { forgetCopies } from './services/address-book.js';
@@ -98,6 +101,7 @@ app.use(compression());
 // Ahead of CORS and the limits below: open to anyone, like the shop itself,
 // and answered from memory.
 app.use('/api/catalogue', catalogueRoutes);
+app.use('/api/site-photos', sitePhotosRoutes);
 
 const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
   .split(',')
@@ -256,6 +260,7 @@ app.use('/api/dashboard/discounts', discountsAdminRoutes);
 app.use('/api/dashboard/passwords', passwordsAdminRoutes);
 app.use('/api/dashboard/emails', emailsAdminRoutes);
 app.use('/api/dashboard/products', productsAdminRoutes);
+app.use('/api/dashboard/site-photos', sitePhotosAdminRoutes);
 app.use('/api/dashboard', adminRoutes);
 app.use('/api/newsletter', rateLimit({ windowMs: 15 * 60 * 1000, max: 600, standardHeaders: true, legacyHeaders: false, message: limitMsg }));
 app.use('/api/newsletter', newsletterRoutes);
@@ -328,6 +333,7 @@ initDB()
     // but fulfilment never completed. Runs shortly after boot, then hourly.
     startReconciler();
     startCatalogueSync(); // does nothing unless SERVER_CATALOGUE is on
+    startOldPhotos();
     startBackups(); // does nothing until the BACKUP_ variables are set
 
     // A redeploy in the middle of a newsletter send kills the sender; carry

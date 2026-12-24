@@ -35,6 +35,8 @@ The frontend talks to **two backends**:
    Products, search and the bag go through `shopFetch` in [src/lib/catalogue.js](src/lib/catalogue.js), which answers the same queries in the same shape from our own database when the server allows it (`SERVER_CATALOGUE=true` on Railway) and from Shopify otherwise. Keep both working until Shopify is cancelled. Prices and stock come from whoever keeps them (next section).
 2. **Express backend** via [src/lib/api.js](src/lib/api.js) — payments, orders, wishlist sync, contact, shipping/tracking.
 
+Photos that are not product photos (homepage, About, sign-in) are changed in the dashboard's PHOTOS tab and explained in [SITE_IMAGES.md](SITE_IMAGES.md); Shopify is asked for them only until they have been copied. Orders and wishlists keep a photo address from the day they were made: [server/services/site-photos.js](server/services/site-photos.js) changes old Shopify ones for ours.
+
 ### Who keeps stock and orders
 
 Either Shopify or our own database, decided by one row, `shop_mode.own_stock` (no row means Shopify). It is changed only by the button in the dashboard's PRODUCTS tab ([server/services/stock-switch.js](server/services/stock-switch.js)), never by an environment variable: two servers run side by side during a deploy and must agree. `/api/health/ready` shows `stock: ours | shopify`. Both ways have to keep working until Shopify is cancelled.

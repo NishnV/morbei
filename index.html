@@ -35,15 +35,13 @@
     <!--seo:end-->
 
     <!--
-      Every page's first data fetch goes to the Shopify Storefront API, and
-      every product image comes from Shopify's CDN — two origins the browser
-      would otherwise only discover once React has booted and issued the
-      request. Opening the DNS + TLS connections up front takes that handshake
+      Every page's first data fetch goes to our server, and the photos come
+      from Cloudinary — two origins the browser would otherwise only discover
+      once React has booted and issued the request. Opening the DNS + TLS connections up front takes that handshake
       (100-300ms on mobile) off the critical path.
     -->
     <link rel="preconnect" href="%VITE_API_URL%" crossorigin />
-    <link rel="preconnect" href="https://cdn.shopify.com" crossorigin />
-    <link rel="dns-prefetch" href="https://res.cloudinary.com" />
+    <link rel="preconnect" href="https://res.cloudinary.com" />
     <link rel="preconnect" href="https://%VITE_SHOPIFY_STORE_DOMAIN%" crossorigin />
     <link rel="dns-prefetch" href="https://cdn.shopify.com" />
 

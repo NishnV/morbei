@@ -359,6 +359,13 @@ export const adminAPI = {
         switchStock: (token, own) => adminFetch('/products/stock-switch', token, { method: 'POST', body: JSON.stringify({ own }) }),
         signPhoto: (token) => adminFetch('/products/photo-signature', token, { method: 'POST' }),
     },
+    // The homepage and About photos.
+    sitePhotos: {
+        list: (token) => adminFetch('/site-photos', token),
+        copy: (token) => adminFetch('/site-photos/copy', token, { method: 'POST' }),
+        sign: (token) => adminFetch('/site-photos/signature', token, { method: 'POST' }),
+        set: (token, slot, photo) => adminFetch(`/site-photos/${slot}`, token, { method: 'PUT', body: JSON.stringify(photo) }),
+    },
     discounts: {
         list: (token) => adminFetch('/discounts', token),
         create: (token, body) => adminFetch('/discounts', token, { method: 'POST', body: JSON.stringify(body) }),

@@ -449,6 +449,17 @@ export async function initDB() {
             PRIMARY KEY (collection_id, product_id)
         );
 
+        -- The homepage and About photos. Empty until they are copied from
+        -- Shopify, all at once; see services/site-photos.js.
+        CREATE TABLE IF NOT EXISTS site_photos (
+            slot TEXT PRIMARY KEY,
+            url TEXT NOT NULL,
+            alt TEXT NOT NULL DEFAULT '',
+            width INTEGER NOT NULL,
+            height INTEGER NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+
         -- Our own discount codes; see services/discount.js. value is a
         -- percentage, or paise when kind is 'amount'.
         CREATE TABLE IF NOT EXISTS discount_codes (

@@ -211,3 +211,28 @@ export async function productColours() {
         return { label: field('label'), hex: field('color') };
     })]));
 }
+
+/** The photos in Shopify's `site_image` entries. One with no photo attached is a half-finished entry. */
+export async function listSiteImages() {
+    const res = await fetch(`https://${SHOPIFY_DOMAIN}/api/${SHOPIFY_API_VERSION}/graphql.json`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Shopify-Storefront-Access-Token': STOREFRONT_TOKEN },
+        body: JSON.stringify({
+            query: `{
+                metaobjects(type: "site_image", first: 100) {
+                    nodes {
+                        slot: field(key: "slot") { value }
+                        alt: field(key: "alt") { value }
+                        image: field(key: "image") { reference { ... on MediaImage { image { url altText width height } } } }
+                    }
+                }
+            }`,
+        }),
+        signal: AbortSignal.timeout(15000),
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body?.data || body.errors) throw new Error(`Storefront photos ${res.status}: ${JSON.stringify(body?.errors || '').slice(0, 200)}`);
+    return body.data.metaobjects.nodes
+        .map((n) => ({ slot: n.slot?.value?.trim(), ...n.image?.reference?.image, alt: n.alt?.value || n.image?.reference?.image?.altText || '' }))
+        .filter((i) => i.slot && i.url);
+}

@@ -9,9 +9,18 @@ import './ProductDetail.css';
 import { shopifyImage, shopifySrcSet } from '../utils/shopifyImage';
 
 const Wishlist = () => {
-    const { wishlist, toggleWishlist } = useShop();
+    const { wishlist: saved, toggleWishlist } = useShop();
     const { addToCart: shopifyAddToCart } = useCart();
     const { data: allProducts, loading: productsLoading } = useProducts(100);
+    // What was saved is the product as it looked that day. Show it as it is
+    // now, and keep the saved copy for one that has left the shop.
+    const wishlist = saved.map((item) => {
+        const id = String(item.id ?? item.product_id ?? '');
+        const now = allProducts?.find((p) => p.id === id.split('/').pop() || p.shopifyId === id);
+        if (!now) return item;
+        const size = now.variants.find((v) => v.id === item.variantId);
+        return { ...item, name: now.name, handle: now.handle, price: size?.price || now.price, img: now.images[0] || item.img };
+    });
     const [movingToBagId, setMovingToBagId] = useState(null);
     const [bagError, setBagError] = useState(null);
     // sizePicker: { itemId, sizes: [{label, variantId, available}] } | null

@@ -24,9 +24,9 @@ async function fitted(file) {
 }
 
 /** Straight from this computer to the photo storage, once our server has signed for it. */
-export async function uploadProductPhoto(file, token) {
+async function upload(file, sign) {
     const picture = await fitted(file);
-    const { cloudName, fields } = await adminAPI.products.signPhoto(token);
+    const { cloudName, fields } = await sign();
     const body = new FormData();
     body.append('file', picture, file.name);
     for (const [key, value] of Object.entries(fields)) body.append(key, value);
@@ -35,6 +35,8 @@ export async function uploadProductPhoto(file, token) {
     if (!res.ok || !data?.secure_url) throw new Error(`${file.name}: ${data?.error?.message || 'the upload failed'}`);
     return { url: data.secure_url, width: data.width, height: data.height };
 }
+export const uploadProductPhoto = (file, token) => upload(file, () => adminAPI.products.signPhoto(token));
+export const uploadSitePhoto = (file, token) => upload(file, () => adminAPI.sitePhotos.sign(token));
 
 /** A small version for the dashboard, from wherever the photo is now. */
 export function thumb(url, width = 200) {

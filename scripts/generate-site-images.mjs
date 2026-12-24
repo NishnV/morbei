@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Snapshot the Shopify slot → image map into the bundle at build time.
+ * Snapshot the slot → image map into the bundle at build time: ours once the
+ * photos are kept on our server, Shopify's until then.
  *
  * Without this, useSiteImages has nothing to show on a first visit until a
  * network round-trip finishes, so <SiteImage> paints the file in public/ and
@@ -8,7 +9,7 @@
  * localStorage cache seeds the first render — which is why it looks like an
  * incognito-only bug when it is really every first-time visitor.
  *
- * Baking the map in means the first paint already carries the Shopify URL.
+ * Baking the map in means the first paint already carries the real URL.
  * The runtime fetch still runs and still wins, so changing an image in the
  * admin takes effect without a deploy; the snapshot only covers the gap
  * before that fetch resolves.
@@ -17,7 +18,7 @@
  * Shopify outage during CI must not break the deploy. On failure an existing
  * snapshot is left untouched, because a slightly stale map beats an empty one.
  *
- * Env: VITE_SHOPIFY_STORE_DOMAIN, VITE_SHOPIFY_STOREFRONT_TOKEN,
+ * Env: VITE_API_URL, VITE_SHOPIFY_STORE_DOMAIN, VITE_SHOPIFY_STOREFRONT_TOKEN,
  *      VITE_SHOPIFY_API_VERSION
  */
 import { writeFileSync, existsSync, mkdirSync } from 'node:fs';
@@ -57,7 +58,21 @@ function bail(reason) {
     process.exit(0);
 }
 
+function save(map) {
+    mkdirSync(dirname(OUT), { recursive: true });
+    writeFileSync(OUT, JSON.stringify(map, null, 2) + '\n');
+    console.log(`site-images: snapshotted ${Object.keys(map).length} slots`);
+    process.exit(0);
+}
+
 loadEnvFile();
+
+if (process.env.VITE_API_URL) {
+    const own = await fetch(`${process.env.VITE_API_URL}/site-photos`, { signal: AbortSignal.timeout(10000) })
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null);
+    if (own && Object.keys(own.photos).length) save(own.photos);
+}
 
 const domain = process.env.VITE_SHOPIFY_STORE_DOMAIN;
 const token = process.env.VITE_SHOPIFY_STOREFRONT_TOKEN;
@@ -96,7 +111,4 @@ for (const edge of data?.metaobjects?.edges || []) {
 }
 
 if (!Object.keys(map).length) bail('no slots came back');
-
-mkdirSync(dirname(OUT), { recursive: true });
-writeFileSync(OUT, JSON.stringify(map, null, 2) + '\n');
-console.log(`site-images: snapshotted ${Object.keys(map).length} slots`);
+save(map);

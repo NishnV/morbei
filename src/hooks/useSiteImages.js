@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react';
 import { shopifyFetch } from '../lib/shopify';
+import { API_BASE } from '../lib/api';
 import { SITE_IMAGES_QUERY } from '../graphql/siteImages';
 import SNAPSHOT from '../generated/site-images.json';
 
 /**
- * Loads the slot → image map from Shopify metaobjects.
+ * Loads the slot → image map: from our own server once the photos are kept
+ * there (the dashboard's PHOTOS tab), and from Shopify metaobjects until then.
  *
  * Three things this has to get right:
  *
@@ -12,7 +14,7 @@ import SNAPSHOT from '../generated/site-images.json';
  *    a network round-trip before painting it would make the page measurably
  *    slower than the hardcoded paths it replaces.
  *
- * 2. **Never break the page.** If Shopify is down, the metaobject is empty, or
+ * 2. **Never break the page.** If neither answers, the metaobject is empty, or
  *    a slot simply hasn't been filled in yet, <SiteImage> falls back to the file
  *    in public/. The site is never image-less because a CMS lookup failed.
  *
@@ -71,9 +73,20 @@ function parseResponse(data) {
     return map;
 }
 
+/**
+ * Null means our server does not keep them yet, so Shopify is asked. Any other
+ * failure throws: Shopify's could be older than what is already showing.
+ */
+async function fetchOwn() {
+    const res = await fetch(`${API_BASE}/site-photos`, { signal: AbortSignal.timeout(8000) });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()).photos;
+}
+
 async function fetchSiteImages() {
-    const data = await shopifyFetch({ query: SITE_IMAGES_QUERY, variables: { first: 100 } });
-    const map = parseResponse(data);
+    const map = await fetchOwn()
+        || parseResponse(await shopifyFetch({ query: SITE_IMAGES_QUERY, variables: { first: 100 } }));
     memoryCache = map;
     writeCache(map);
     subscribers.forEach((fn) => fn(map));
@@ -87,7 +100,7 @@ function ensureLoaded() {
         .catch((err) => {
             // Falling back to public/ is a perfectly good outcome — log for
             // diagnosis, don't surface anything to the shopper.
-            console.warn('Site images unavailable, using local fallbacks:', err.message);
+            console.warn('Site images not refreshed, keeping what is here:', err.message);
             return memoryCache || {};
         })
         .finally(() => { inFlight = null; });

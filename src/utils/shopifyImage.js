@@ -12,17 +12,22 @@
  */
 
 const CDN_HOST = 'cdn.shopify.com';
-const OWN_PHOTO = /^https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/(?=v\d+\/morbei\/products\/)/;
+const OWN_PHOTO = /^https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/(?=v\d+\/morbei\/(products|site)\/)/;
 
 /**
  * The sizes our own photos are made in. A new size takes Cloudinary about a
  * second, so the server asks for all of these in advance, and a page is only
  * ever given one of them. Always WebP, because leaving the format to Cloudinary
  * gives iPhones another one, which is larger and would not be ready.
- * Keep in step with SIZES in server/services/cloudinary.js.
+ * Keep in step with SIZES and SITE_SIZES in server/services/cloudinary.js.
  */
 const SIZES = [200, 400, 600, 800, 1200, 1600, 2000];
-const madeSize = (width) => SIZES.find((s) => s >= width) || SIZES[SIZES.length - 1];
+/** The homepage and About photos also come larger. */
+const SITE_SIZES = [...SIZES, 2400];
+const madeSize = (url, width) => {
+    const sizes = url.includes('/morbei/site/') ? SITE_SIZES : SIZES;
+    return sizes.find((s) => s >= width) || sizes[sizes.length - 1];
+};
 
 /** Widths worth generating for a full-bleed or grid image. */
 export const DEFAULT_WIDTHS = [400, 600, 800, 1200, 1600];
@@ -40,7 +45,7 @@ const isOwnPhoto = (url) => typeof url === 'string' && OWN_PHOTO.test(url);
  * @param {{format?: 'webp'|'jpg'|null}} [opts]  null format keeps the original
  */
 export function shopifyImage(url, width, { format = 'webp' } = {}) {
-    if (isOwnPhoto(url)) return url.replace(OWN_PHOTO, `$&c_limit,w_${madeSize(width)},f_webp,q_auto/`);
+    if (isOwnPhoto(url)) return url.replace(OWN_PHOTO, `$&c_limit,w_${madeSize(url, width)},f_webp,q_auto/`);
     if (!isShopifyCdn(url)) return url;
     try {
         const u = new URL(url);
@@ -58,7 +63,7 @@ export function shopifyImage(url, width, { format = 'webp' } = {}) {
  */
 export function shopifySrcSet(url, widths = DEFAULT_WIDTHS) {
     if (isOwnPhoto(url)) {
-        return [...new Set(widths.map(madeSize))].map((w) => `${shopifyImage(url, w)} ${w}w`).join(', ');
+        return [...new Set(widths.map((w) => madeSize(url, w)))].map((w) => `${shopifyImage(url, w)} ${w}w`).join(', ');
     }
     if (!isShopifyCdn(url)) return undefined;
     return widths.map((w) => `${shopifyImage(url, w)} ${w}w`).join(', ');

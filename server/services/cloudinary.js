@@ -71,31 +71,36 @@ export function signUpload() {
 /* ── Product photos ── */
 
 const PRODUCT_FOLDER = 'morbei/products';
+const SITE_FOLDER = 'morbei/site';
 
-/** For the dashboard's own uploads: pictures only, into the products folder. */
-export function signProductUpload() {
+/** For the dashboard's own uploads: pictures only, into one folder. */
+function signPhotoUpload(folder) {
     if (!uploadsConfigured) return null;
     const params = {
         allowed_formats: 'jpg,png,webp,avif,heic',
-        folder: PRODUCT_FOLDER,
+        folder,
         timestamp: Math.floor(Date.now() / 1000),
     };
     return { cloudName: CLOUD_NAME, fields: { ...params, api_key: API_KEY, signature: sign(params) } };
 }
+export const signProductUpload = () => signPhotoUpload(PRODUCT_FOLDER);
+export const signSiteUpload = () => signPhotoUpload(SITE_FOLDER);
 
-/** Whether a photo address is one of ours, before it is stored against a product. */
-export function isProductPhoto(url) {
+/** Whether a photo address is one of ours, before it is written down. */
+function isOurs(url, folder) {
     return typeof url === 'string' && url.length < 500
         && url.startsWith(`https://res.cloudinary.com/${CLOUD_NAME}/image/upload/`)
-        && url.includes(`/${PRODUCT_FOLDER}/`) && !/[\s"'<>]/.test(url);
+        && url.includes(`/${folder}/`) && !/[\s"'<>]/.test(url);
 }
+export const isProductPhoto = (url) => isOurs(url, PRODUCT_FOLDER);
+export const isSitePhoto = (url) => isOurs(url, SITE_FOLDER);
 
 /**
  * Have Cloudinary fetch a photo from another address. The name is fixed by
  * the caller, so doing it twice replaces the file instead of adding a second.
  */
-export async function storePhoto(sourceUrl, name) {
-    const params = { public_id: `${PRODUCT_FOLDER}/${name}`, timestamp: Math.floor(Date.now() / 1000) };
+export async function storePhoto(sourceUrl, name, folder = PRODUCT_FOLDER) {
+    const params = { public_id: `${folder}/${name}`, timestamp: Math.floor(Date.now() / 1000) };
     const body = new FormData();
     for (const [k, v] of Object.entries({ ...params, api_key: API_KEY, signature: sign(params), file: sourceUrl })) {
         body.append(k, v);
@@ -110,10 +115,12 @@ export async function storePhoto(sourceUrl, name) {
 
 /** Keep in step with SIZES in src/utils/shopifyImage.js. */
 const SIZES = [200, 400, 600, 800, 1200, 1600, 2000];
+/** The top of the homepage fills the screen, so it needs one more. */
+export const SITE_SIZES = [...SIZES, 2400];
 
 /** Ask for a photo in every size the shop shows. True once all of them exist. */
-export async function makeSizes(url) {
-    for (const width of SIZES) {
+export async function makeSizes(url, sizes = SIZES) {
+    for (const width of sizes) {
         try {
             const res = await fetch(url.replace('/image/upload/', `/image/upload/c_limit,w_${width},f_webp,q_auto/`), {
                 signal: AbortSignal.timeout(30000),
