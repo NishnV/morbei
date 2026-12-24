@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { SHOPIFY_API_VERSION, warnOnVersionMismatch } from './shopify-version.js';
 import { adminToken, forgetAdminToken, canMintTokens } from './shopify-token.js';
 import { notifySlackError } from './slack.js';
@@ -511,6 +512,7 @@ function trackingFromOrder(order) {
         trackingNumber: latest?.tracking_number || latest?.tracking_numbers?.[0] || null,
         trackingCompany: latest?.tracking_company || null,
         trackingUrl: latest?.tracking_url || latest?.tracking_urls?.[0] || null,
+        shippedAt: latest?.created_at || null,
     };
 }
 
@@ -900,4 +902,103 @@ export async function readCatalogue() {
         ...c, productIds: whole(c.products, `products in ${c.title}`).map((p) => p.id),
     }));
     return { products, collections };
+}
+
+/* ── Keeping Shopify's stock and prices in step with ours; see services/stock-switch.js ── */
+
+/** What this app may do in the store, as Shopify names it. */
+export async function grantedScopes() {
+    const data = await adminGraphql('{ currentAppInstallation { accessScopes { handle } } }');
+    return data.currentAppInstallation.accessScopes.map((s) => s.handle);
+}
+
+/** The number on the newest order in Shopify, or 0. */
+export async function latestOrderNumber() {
+    const { orders } = await adminFetch('orders.json?status=any&limit=1&fields=order_number');
+    return Number(orders?.[0]?.order_number) || 0;
+}
+
+/** Stock and price of every size, by Shopify's id. Straight from Shopify, never cached. */
+export async function readStock() {
+    const all = new Map();
+    let after = null;
+    do {
+        const { productVariants: page } = await adminGraphql(
+            `query($after: String) { productVariants(first: 50, after: $after) {
+                pageInfo { hasNextPage endCursor }
+                nodes { id price compareAtPrice inventoryQuantity inventoryPolicy product { id }
+                    inventoryItem { id tracked inventoryLevels(first: 1) { nodes {
+                        location { id } quantities(names: ["available"]) { quantity } } } } }
+            } }`,
+            { after }
+        );
+        for (const v of page.nodes) {
+            const level = v.inventoryItem.inventoryLevels.nodes[0];
+            all.set(v.id, {
+                id: v.id,
+                productId: v.product.id,
+                price: v.price,
+                compareAt: v.compareAtPrice,
+                stock: Number(v.inventoryQuantity) || 0,
+                oversell: v.inventoryPolicy === 'CONTINUE',
+                tracked: v.inventoryItem.tracked,
+                itemId: v.inventoryItem.id,
+                locationId: level?.location.id || null,
+                here: level?.quantities[0]?.quantity ?? 0,
+            });
+        }
+        after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+    } while (after);
+    return all;
+}
+
+const refusals = (errors) => {
+    if (errors?.length) throw new Error(`Shopify refused the change: ${errors.map((e) => e.message).join('; ')}`);
+};
+
+/**
+ * Set stock numbers. `size` is an entry from readStock; Shopify refuses the
+ * lot if any number has moved since it was read, so nothing is overwritten
+ * unseen.
+ *
+ * @param {Array<{size: object, stock: number}>} changes
+ */
+export async function setStock(changes) {
+    for (let i = 0; i < changes.length; i += 100) {
+        const data = await adminGraphql(
+            `mutation($input: InventorySetQuantitiesInput!, $key: String!) {
+                inventorySetQuantities(input: $input) @idempotent(key: $key) { userErrors { message } } }`,
+            {
+                key: crypto.randomUUID(),
+                input: {
+                    name: 'available',
+                    reason: 'correction',
+                    quantities: changes.slice(i, i + 100).map(({ size, stock }) => ({
+                        inventoryItemId: size.itemId,
+                        locationId: size.locationId,
+                        // The total is over every location; the change goes on the first.
+                        quantity: size.here + (stock - size.stock),
+                        changeFromQuantity: size.here,
+                    })),
+                },
+            }
+        );
+        refusals(data.inventorySetQuantities.userErrors);
+    }
+}
+
+/** Set prices, in rupees. @param {Array<{size: object, price: string, compareAt: string|null}>} changes */
+export async function setPrices(changes) {
+    for (const productId of new Set(changes.map((c) => c.size.productId))) {
+        const data = await adminGraphql(
+            `mutation($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
+                productVariantsBulkUpdate(productId: $productId, variants: $variants) { userErrors { message } } }`,
+            {
+                productId,
+                variants: changes.filter((c) => c.size.productId === productId)
+                    .map(({ size, price, compareAt }) => ({ id: size.id, price, compareAtPrice: compareAt })),
+            }
+        );
+        refusals(data.productVariantsBulkUpdate.userErrors);
+    }
 }

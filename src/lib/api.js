@@ -339,11 +339,8 @@ export const adminAPI = {
     // filter: 'all' | 'low' (3 and under) | 'comments'
     feedback: (token, filter) => adminFetch(`/feedback?filter=${encodeURIComponent(filter || 'all')}`, token),
     markDelivered: (token, id) => adminFetch(`/orders/${id}/delivered`, token, { method: 'POST' }),
-    fulfil: (token, id, carrier, trackingNumber) =>
-        adminFetch(`/orders/${id}/fulfil`, token, {
-            method: 'POST',
-            body: JSON.stringify({ carrier, trackingNumber }),
-        }),
+    fulfil: (token, id, parcel) => adminFetch(`/orders/${id}/fulfil`, token, { method: 'POST', body: JSON.stringify(parcel) }),
+    cancelOrder: (token, id) => adminFetch(`/orders/${id}/cancel`, token, { method: 'POST' }),
     markTest: (token, id, isTest) =>
         adminFetch(`/orders/${id}/test`, token, { method: 'POST', body: JSON.stringify({ isTest }) }),
     // Correct where one order's mail goes, without touching the account it
@@ -357,6 +354,9 @@ export const adminAPI = {
         create: (token, title) => adminFetch('/products', token, { method: 'POST', body: JSON.stringify({ title }) }),
         update: (token, id, body) => adminFetch(`/products/${id}`, token, { method: 'PUT', body: JSON.stringify(body) }),
         remove: (token, id) => adminFetch(`/products/${id}`, token, { method: 'DELETE' }),
+        history: (token, id) => adminFetch(`/products/${id}/stock-history`, token),
+        // own: true to keep stock and orders here, false to go back to Shopify.
+        switchStock: (token, own) => adminFetch('/products/stock-switch', token, { method: 'POST', body: JSON.stringify({ own }) }),
         signPhoto: (token) => adminFetch('/products/photo-signature', token, { method: 'POST' }),
     },
     discounts: {

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { get, all, run } from '../db/pg.js';
+import { get, all, run, withTransaction } from '../db/pg.js';
 import { requireDashboardToken } from '../middleware/adminToken.js';
 import { refundPayment } from '../services/razorpay.js';
 import { createDraftOrder, completeDraftOrder, getOrder, gidToNumeric, findSiblingVariant, fulfillOrder,
@@ -13,6 +13,11 @@ import { notifySlackError, notifySlackNotice } from '../services/slack.js';
 import { sendReturnUpdate, sendDeliveryNotice, sendShipmentNotice } from '../services/email.js';
 import { funnelSummary } from './events.js';
 import { paidForLine } from '../services/order-money.js';
+import { cancelAndRefund } from '../services/cancel.js';
+import { forgetServed, syncSoon } from '../services/catalogue.js';
+import { tellShopify } from '../services/shopify-mirror.js';
+import { changeStock, isShopifyKey, lockMode, nextOrderNumber, optionsOf, ownStock, parcelOf, putBackReturn,
+    sizeToSend, variantKey } from '../services/stock.js';
 
 // Shape only. domainAcceptsMail does the part that matters.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -52,7 +57,8 @@ router.get('/orders', async (req, res) => {
                     o.items, o.shipping_address, o.shipping_method, o.delivered_at, o.created_at,
                     o.is_test, o.shipped_email_at, o.shopify_order_missing_at,
                     o.razorpay_payment_id, o.replacement_for_order_id,
-                    o.discount_code, o.discount_paise,
+                    o.discount_code, o.discount_paise, o.stock_short, o.cancel_claimed_at, o.refund_id,
+                    o.shipped_at, o.tracking_company, o.tracking_number, o.tracking_url,
                     COALESCE(o.email, u.email) AS recipient,
                     (o.email IS NOT NULL) AS email_corrected
                FROM orders o
@@ -72,9 +78,12 @@ router.get('/orders', async (req, res) => {
         // A Shopify outage should leave the list usable with local state only,
         // not blank the page the operator works from.
         let tracking = new Map();
+        const ours = await ownStock();
         try {
-            tracking = await listOrdersTracking(50);
-            primeTracking(tracking);
+            if (!ours) {
+                tracking = await listOrdersTracking(50);
+                primeTracking(tracking);
+            }
         } catch (err) {
             console.error('admin orders tracking failed:', err.message);
         }
@@ -91,12 +100,15 @@ router.get('/orders', async (req, res) => {
         );
 
         res.json({
+            ownStock: ours,
             orders: rows.map((o) => {
                 let addr = {};
                 try { addr = JSON.parse(o.shipping_address || '{}'); } catch { /* best effort */ }
                 let items = [];
                 try { items = JSON.parse(o.items || '[]'); } catch { /* best effort */ }
-                const t = (o.shopify_order_id && tracking.get(String(o.shopify_order_id))) || {};
+                const t = parcelOf(o, o.shopify_order_id && tracking.get(String(o.shopify_order_id)));
+                // Kept in Shopify: shipping and delivery are recorded there too.
+                const inShopify = !ours && Boolean(o.shopify_order_id);
 
                 return {
                     id: o.id,
@@ -138,13 +150,20 @@ router.get('/orders', async (req, res) => {
                     needsAttention: o.status === 'pending' && Boolean(o.razorpay_payment_id),
                     isReplacement: Boolean(o.replacement_for_order_id),
                     shippedEmailAt: o.shipped_email_at,
-                    shopifyOrderMissing: Boolean(o.shopify_order_missing_at),
+                    shopifyOrderMissing: inShopify && Boolean(o.shopify_order_missing_at),
                     deliveredAt: o.delivered_at,
                     createdAt: o.created_at,
-                    hasShopifyOrder: Boolean(o.shopify_order_id),
-                    fulfillmentStatus: t.fulfillmentStatus || null,
-                    shipmentStatus: t.shipmentStatus || null,
-                    trackingNumber: t.trackingNumber || null,
+                    inShopify,
+                    // Paid for and made, so there is something to pack.
+                    made: o.status === 'paid',
+                    fulfillmentStatus: t.fulfillmentStatus,
+                    trackingCompany: t.trackingCompany,
+                    trackingNumber: t.trackingNumber,
+                    trackingUrl: t.trackingUrl,
+                    // Paid for after it had sold out: what there was none of.
+                    stockShort: o.status === 'paid' && !o.shipped_at ? o.stock_short : null,
+                    cancelling: Boolean(o.cancel_claimed_at) && o.status !== 'cancelled',
+                    refunded: Boolean(o.refund_id),
                 };
             }),
         });
@@ -221,7 +240,7 @@ router.post('/orders/:id/email', async (req, res) => {
         await run('UPDATE orders SET email = $1 WHERE id = $2', [email, id]);
 
         let shopifyUpdated = null;
-        if (order.shopify_order_id) {
+        if (order.shopify_order_id && !await ownStock()) {
             try {
                 await setOrderEmail(order.shopify_order_id, email);
                 shopifyUpdated = true;
@@ -270,7 +289,8 @@ router.post('/orders/:id/test', async (req, res) => {
  * hour for the sweep to notice and tell the customer. This does both in one
  * action, and the tracking number typed here is the one that reaches them.
  *
- * Shopify's own notification is suppressed; the shipping notice below is the
+ * With orders kept here it is only written down. An order kept in Shopify is
+ * fulfilled there, and Shopify's own notification is suppressed; the shipping notice below is the
  * only one the customer gets. shipped_email_at is stamped either way so the
  * hourly sweep does not send a second.
  */
@@ -281,33 +301,50 @@ router.post('/orders/:id/fulfil', async (req, res) => {
     const carrier = typeof req.body?.carrier === 'string' ? req.body.carrier.trim().slice(0, 80) : '';
     const trackingNumber = typeof req.body?.trackingNumber === 'string'
         ? req.body.trackingNumber.trim().slice(0, 80) : '';
+    const trackingUrl = typeof req.body?.trackingUrl === 'string' ? req.body.trackingUrl.trim().slice(0, 500) : '';
+    if (trackingUrl && !/^https:\/\/[^\s"'<>]+$/i.test(trackingUrl)) {
+        return res.status(400).json({ error: 'The tracking link must be a full web address starting with https://' });
+    }
 
     try {
         const order = await get('SELECT * FROM orders WHERE id = $1', [id]);
         if (!order) return res.status(404).json({ error: 'Not found' });
         if (order.status === 'cancelled') return res.status(409).json({ error: 'This order was cancelled.' });
-        if (!order.shopify_order_id) {
-            return res.status(400).json({ error: 'No Shopify order on this one — fulfilment never completed.' });
-        }
+        if (order.status !== 'paid') return res.status(409).json({ error: 'This order has not been made yet, so there is nothing to ship.' });
 
         let fulfillment;
-        try {
-            fulfillment = await fulfillOrder(order.shopify_order_id, { carrier, trackingNumber });
-        } catch (err) {
-            if (err.message === 'NOTHING_TO_FULFILL') {
-                return res.status(409).json({ error: 'Nothing left to fulfil — it may already be shipped.' });
+        const ours = !order.shopify_order_id || await ownStock();
+        if (!ours) {
+            try {
+                fulfillment = await fulfillOrder(order.shopify_order_id, { carrier, trackingNumber });
+            } catch (err) {
+                if (err.message === 'NOTHING_TO_FULFILL') {
+                    return res.status(409).json({ error: 'Nothing left to fulfil — it may already be shipped.' });
+                }
+                if (err.status === 404) {
+                    await run(`UPDATE orders SET shopify_order_missing_at = now()
+                                WHERE id = $1 AND shopify_order_missing_at IS NULL`, [id]).catch(() => {});
+                    return res.status(409).json({ error: 'This order no longer exists in Shopify.' });
+                }
+                console.error(`Fulfil failed for order ${id}:`, err.message);
+                notifySlackError(`fulfil failed (order #${order.shopify_order_number || id})`, err).catch(() => {});
+                return res.status(502).json({ error: 'Shopify refused the fulfilment. Nothing was changed.' });
             }
-            if (err.status === 404) {
-                await run(`UPDATE orders SET shopify_order_missing_at = now()
-                            WHERE id = $1 AND shopify_order_missing_at IS NULL`, [id]).catch(() => {});
-                return res.status(409).json({ error: 'This order no longer exists in Shopify.' });
-            }
-            console.error(`Fulfil failed for order ${id}:`, err.message);
-            notifySlackError(`fulfil failed (order #${order.shopify_order_number || id})`, err).catch(() => {});
-            return res.status(502).json({ error: 'Shopify refused the fulfilment. Nothing was changed.' });
+            invalidateTracking(order.shopify_order_id);
         }
 
-        invalidateTracking(order.shopify_order_id);
+        // The same row a cancellation claims, so a parcel cannot leave while
+        // its money is on the way back.
+        const shipped = await run(
+            `UPDATE orders SET shipped_at = now(), tracking_company = $2, tracking_number = $3, tracking_url = $4
+              WHERE id = $1 AND shipped_at IS NULL
+                ${ours ? "AND status = 'paid' AND cancel_claimed_at IS NULL AND refund_id IS NULL" : ''}`,
+            [id, carrier || fulfillment?.tracking_company || null, trackingNumber || fulfillment?.tracking_number || null,
+                trackingUrl || fulfillment?.tracking_url || null]
+        );
+        if (ours && !shipped.rowCount) {
+            return res.status(409).json({ error: 'This order has already been shipped, or is being cancelled. Reload the page to see.' });
+        }
 
         // Claim the email before sending, exactly as the sweep does, so a
         // failure here cannot result in the customer being told twice.
@@ -330,7 +367,7 @@ router.post('/orders/:id/fulfil', async (req, res) => {
                         tracking: {
                             trackingCompany: carrier || fulfillment?.tracking_company || null,
                             trackingNumber: trackingNumber || fulfillment?.tracking_number || null,
-                            trackingUrl: fulfillment?.tracking_url || null,
+                            trackingUrl: trackingUrl || fulfillment?.tracking_url || null,
                         },
                     });
                 })
@@ -386,15 +423,16 @@ router.post('/orders/:id/delivered', async (req, res) => {
         if (!order) return res.status(404).json({ error: 'Not found' });
         if (order.status === 'cancelled') return res.status(409).json({ error: 'This order was cancelled.' });
         if (order.delivered_at) return res.status(409).json({ error: 'Already marked delivered.' });
-        if (!order.shopify_order_id) {
-            return res.status(400).json({ error: 'No Shopify order on this one — fulfilment never completed.' });
+        const ours = !order.shopify_order_id || await ownStock();
+        if (ours && !order.shipped_at) {
+            return res.status(409).json({ error: 'Ship this order first: press FULFIL & NOTIFY.' });
         }
 
         // Shopify first, local column second. If the event is refused the
         // column stays null, so the two can never disagree about whether the
         // parcel landed — and the returns window is measured from the column.
         try {
-            await markFulfillmentDelivered(order.shopify_order_id);
+            if (!ours) await markFulfillmentDelivered(order.shopify_order_id);
         } catch (err) {
             if (err.message === 'NO_FULFILLMENT') {
                 return res.status(409).json({
@@ -427,7 +465,7 @@ router.post('/orders/:id/delivered', async (req, res) => {
             'UPDATE orders SET delivered_at = now() WHERE id = $1 AND delivered_at IS NULL',
             [id]
         );
-        invalidateTracking(order.shopify_order_id);
+        if (!ours) invalidateTracking(order.shopify_order_id);
 
         // After the column, not before: the email tells the customer their
         // return window has opened, and the window is counted from that
@@ -457,6 +495,27 @@ router.post('/orders/:id/delivered', async (req, res) => {
     } catch (err) {
         console.error('mark delivered failed:', err.message);
         res.status(500).json({ error: 'Something went wrong' });
+    }
+});
+
+/**
+ * POST /api/dashboard/orders/:id/cancel — cancel, refund and put back in stock.
+ *
+ * The same thing the customer's own CANCEL does, for when they write in
+ * instead, or when a piece was paid for after it had sold out.
+ */
+router.post('/orders/:id/cancel', async (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isFinite(id)) return res.status(400).json({ error: 'Bad id' });
+    try {
+        const order = await get('SELECT * FROM orders WHERE id = $1', [id]);
+        if (!order) return res.status(404).json({ error: 'Not found' });
+        const { status, body } = await cancelAndRefund(order);
+        return res.status(status).json(body);
+    } catch (err) {
+        console.error('dashboard cancel failed:', err.message);
+        notifySlackError(`cancelling an order from the dashboard failed (our record ${id})`, err).catch(() => {});
+        return res.status(500).json({ error: 'Something went wrong' });
     }
 });
 
@@ -590,6 +649,83 @@ function itemAmountPaise(order, variantId, alreadyRefundedPaise = 0) {
     return Math.min(lineValue, remaining);
 }
 
+/** Put a returned piece back on sale here. Never undoes the refund or exchange it follows. */
+async function restockHere(row, quantity) {
+    try {
+        const back = await withTransaction((db) => putBackReturn(db, row, quantity));
+        if (!back) throw new Error('that size is no longer in the products');
+        forgetServed();
+        syncSoon();
+        tellShopify(back);
+        return true;
+    } catch (err) {
+        console.error(`Restock failed for return ${row.id}:`, err.message);
+        notifySlackError(`The returned piece on order #${row.shopify_order_number} was not put back in stock. Press PUT BACK IN STOCK on the return`, err).catch(() => {});
+        return false;
+    }
+}
+
+const lineOf = (order, variantId) => {
+    try { return JSON.parse(order.items || '[]').find((i) => i.variantId === variantId); } catch { return null; }
+};
+
+/** Refused with something for the person to read or decide. */
+class Declined extends Error {
+    constructor(message, extra = {}) { super(message); this.extra = extra; }
+}
+
+/** The figures to show before giving away a dearer size, or null. */
+function dearer(order, row, replacementPaise, label) {
+    const paidPaise = unitPricePaise(order.items, row.variant_id);
+    if (paidPaise == null || !Number.isFinite(replacementPaise) || replacementPaise <= paidPaise) return null;
+    return {
+        error: `${label} costs ${rupees(replacementPaise)} — ${rupees(replacementPaise - paidPaise)} `
+            + `more than the ${rupees(paidPaise)} they paid. The replacement goes out free, `
+            + 'so the difference is given away.',
+        priceDifference: { paidPaise, replacementPaise },
+    };
+}
+
+/**
+ * Send another size from our own stock: the piece, the free order for it and
+ * the end of the return are one transaction.
+ */
+const exchangeHere = (row, order, { restock, acceptPriceDifference, note }) => withTransaction(async (db) => {
+    await lockMode(db);
+    const claimed = await db.query(
+        `UPDATE returns SET status = 'exchanged', exchange_claimed_at = now(), updated_at = now()
+          WHERE id = $1 AND status = 'received'
+            AND (refund_claimed_at IS NULL OR refund_claimed_at < now() - make_interval(mins => $2::int))`,
+        [row.id, STALE_CLAIM_MINUTES]
+    );
+    if (!claimed.rowCount) throw new Declined('Already in progress');
+
+    const { error, variant: v } = await sizeToSend(db, row.variant_id, row.exchange_size);
+    if (error) throw new Declined(error);
+    const label = `${v.title} — ${row.exchange_size}`;
+    const gap = dearer(order, row, Number(v.price_paise), label);
+    if (gap && !acceptPriceDifference) throw new Declined(gap.error, { priceDifference: gap.priceDifference });
+
+    const line = { title: v.title, quantity: 1, price: 0, variantId: variantKey(v), image: v.image, selectedOptions: optionsOf(v) };
+    const number = await nextOrderNumber(db);
+    // The parent's payment, corrected email and guest session come along, for
+    // the reasons given where Shopify's replacement is written down below.
+    const made = (await db.query(
+        `INSERT INTO orders (user_id, total_amount, status, shipping_method, shipping_address, items, shopify_order_number,
+                             razorpay_payment_id, replacement_for_order_id, is_test, email, guest_session_id)
+         SELECT user_id, 0, 'paid', shipping_method, shipping_address, $1, $2, razorpay_payment_id, id, is_test, email, guest_session_id
+           FROM orders WHERE id = $3 RETURNING id`,
+        [JSON.stringify([line]), number, order.id]
+    )).rows[0];
+    await changeStock(db, v.id, -1, 'exchange', { orderId: made.id });
+    const changes = [{ shopifyId: v.shopify_id, change: -1 }, ...(restock ? await putBackReturn(db, row, 1) || [] : [])];
+    await db.query(
+        'UPDATE returns SET replacement_order_number = $1, admin_note = COALESCE($2, admin_note), exchange_sent = $3 WHERE id = $4',
+        [number, note, label, row.id]
+    );
+    return { number, line, label, changes };
+});
+
 // GET /api/dashboard/returns?status=requested
 /**
  * Customer feedback from the delivery email.
@@ -663,7 +799,7 @@ router.get('/returns', async (req, res) => {
         const status = STATUSES.includes(req.query.status) ? req.query.status : null;
         const rows = await all(
             `SELECT r.*, o.total_amount, o.items AS order_items, o.razorpay_payment_id, o.delivered_at,
-                    o.discount_code, o.discount_paise,
+                    o.discount_code, o.discount_paise, o.shopify_order_id,
                     COALESCE((SELECT SUM(r2.refund_amount_paise) FROM returns r2
                                WHERE r2.order_id = r.order_id AND r2.status = 'refunded'), 0)
                       AS order_refunded_paise
@@ -674,7 +810,9 @@ router.get('/returns', async (req, res) => {
               LIMIT 100`,
             status ? [status] : []
         );
+        const ours = await ownStock();
         res.json({
+            ownStock: ours,
             returns: rows.map((r) => ({
                 id: r.id,
                 orderNumber: r.shopify_order_number,
@@ -721,6 +859,7 @@ router.get('/returns', async (req, res) => {
                 // Shopify record are separate calls and the second can fail
                 // alone, so the retry button keys off this.
                 restockedAt: r.restocked_at,
+                inShopify: !ours && Boolean(r.shopify_order_id),
                 refundable: Boolean(r.razorpay_payment_id),
             })),
             counts: Object.fromEntries(
@@ -872,6 +1011,18 @@ router.post('/returns/:id', async (req, res) => {
             }
         }
 
+        // The piece turned out to be fit to sell after all, or putting it back
+        // failed at the time.
+        if (action === 'restock') {
+            if (!['refunded', 'exchanged'].includes(row.status)) return res.status(409).json({ error: 'Refund or exchange it first.' });
+            const order = await get('SELECT * FROM orders WHERE id = $1', [row.order_id]);
+            if (order?.shopify_order_id && !await ownStock()) return res.status(409).json({ error: 'Stock is kept in Shopify, so change it there.' });
+            if (row.restocked_at) return res.status(409).json({ error: 'This piece is already back in stock.' });
+            const quantity = row.status === 'refunded' ? Number(lineOf(order || {}, row.variant_id)?.quantity) || 1 : 1;
+            if (!await restockHere(row, quantity)) return res.status(500).json({ error: 'It could not be put back. Change the stock in the PRODUCTS tab instead.' });
+            return res.json({ id, restocked: true });
+        }
+
         if (action === 'refund') {
             if (row.status !== 'received') {
                 return res.status(409).json({ error: 'Mark the item received before refunding.' });
@@ -900,13 +1051,19 @@ router.post('/returns/:id', async (req, res) => {
             // and swept by nothing, so a deploy or a timeout between here and
             // the update below stranded the return permanently. A stale claim
             // can now be released by age; the status stays honest throughout.
-            const claimed = await run(
-                `UPDATE returns SET refund_claimed_at = now(), updated_at = now()
-                  WHERE id = $1 AND status = 'received'
-                    AND (refund_claimed_at IS NULL
-                         OR refund_claimed_at < now() - make_interval(mins => $2::int))`,
-                [id, STALE_CLAIM_MINUTES]
-            );
+            //
+            // Under the shop-mode lock, so stock cannot move between Shopify
+            // and here before this one has been settled.
+            const { claimed, ours } = await withTransaction(async (db) => ({
+                ours: await lockMode(db),
+                claimed: await db.query(
+                    `UPDATE returns SET refund_claimed_at = now(), updated_at = now()
+                      WHERE id = $1 AND status = 'received'
+                        AND (refund_claimed_at IS NULL
+                             OR refund_claimed_at < now() - make_interval(mins => $2::int))`,
+                    [id, STALE_CLAIM_MINUTES]
+                ),
+            }));
             if (!claimed.rowCount) return res.status(409).json({ error: 'Already being refunded' });
 
             try {
@@ -926,8 +1083,11 @@ router.post('/returns/:id', async (req, res) => {
                 // on the shelf still read out of stock on the storefront.
                 // Non-fatal — the customer's money has already gone back, and
                 // an inventory correction must never undo that.
-                if (order.shopify_order_id) {
-                    const restock = restockOnRefund !== false;
+                const restock = restockOnRefund !== false;
+                if (ours || !order.shopify_order_id) {
+                    // The refund was for every piece on the line, so they all came back.
+                    if (restock) await restockHere(row, Number(lineOf(order, row.variant_id)?.quantity) || 1);
+                } else {
                     refundOrderLine(order.shopify_order_id, row.variant_id, {
                         restock,
                         note: `Return ${row.id} — refunded ₹${(amount / 100).toFixed(2)} via Razorpay`,
@@ -976,6 +1136,30 @@ router.post('/returns/:id', async (req, res) => {
                     error: 'This return did not ask for a size, so there is nothing to send. Refund it, or ask the customer which size they want.',
                 });
             }
+            if (!isShopifyKey(row.variant_id) || !order.shopify_order_id || await ownStock()) {
+                let sent;
+                try {
+                    sent = await exchangeHere(row, order, {
+                        restock: restockOnRefund === true,
+                        acceptPriceDifference: req.body?.acceptPriceDifference === true,
+                        note: typeof note === 'string' ? note.slice(0, 1000) : null,
+                    });
+                } catch (err) {
+                    if (err instanceof Declined) return res.status(409).json({ error: err.message, ...err.extra });
+                    throw err;
+                }
+                forgetServed();
+                syncSoon();
+                tellShopify(sent.changes);
+                notifyReturn('exchanged', row, {
+                    size: row.exchange_size,
+                    orderedSize: orderedSizeFor(order.items, row.variant_id),
+                    replacementOrderNumber: sent.number,
+                    replacementLine: sent.line,
+                });
+                return res.json({ id, status: 'exchanged', replacementOrderNumber: sent.number, sent: sent.label });
+            }
+
             // Resolving the size talks to Shopify, so it can fail for
             // reasons that have nothing to do with the request. Caught
             // here rather than left to the generic handler, which would
@@ -1000,29 +1184,26 @@ router.post('/returns/:id', async (req, res) => {
             // differently from the one bought, and a price can change after
             // the order. The person can still go ahead — sometimes that is
             // the right call — but only having been told the figure.
-            const paidPaise = unitPricePaise(order.items, row.variant_id);
-            const replacementPaise = Math.round(Number(resolved.variant?.price) * 100);
-            if (paidPaise != null && Number.isFinite(replacementPaise) && replacementPaise > paidPaise
-                && req.body?.acceptPriceDifference !== true) {
-                return res.status(409).json({
-                    error: `${label} costs ${rupees(replacementPaise)} — ${rupees(replacementPaise - paidPaise)} `
-                        + `more than the ${rupees(paidPaise)} they paid. The replacement goes out free, `
-                        + 'so the difference is given away.',
-                    priceDifference: { paidPaise, replacementPaise },
-                });
-            }
+            const gap = dearer(order, row, Math.round(Number(resolved.variant?.price) * 100), label);
+            if (gap && req.body?.acceptPriceDifference !== true) return res.status(409).json(gap);
 
             // Claim first: raising two replacement orders is as bad as
             // refunding twice, and a slow Shopify call invites a second click.
-            const claimed = await run(
+            const { claimed, moved } = await withTransaction(async (db) => {
+                if (await lockMode(db)) return { moved: true };
                 // Same reasoning as the refund claim above: a column, not a
                 // status value nothing accepts.
-                `UPDATE returns SET exchange_claimed_at = now(), updated_at = now()
-                  WHERE id = $1 AND status = 'received'
-                    AND (exchange_claimed_at IS NULL
-                         OR exchange_claimed_at < now() - make_interval(mins => $2::int))`,
-                [id, STALE_CLAIM_MINUTES]
-            );
+                return {
+                    claimed: await db.query(
+                        `UPDATE returns SET exchange_claimed_at = now(), updated_at = now()
+                          WHERE id = $1 AND status = 'received'
+                            AND (exchange_claimed_at IS NULL
+                                 OR exchange_claimed_at < now() - make_interval(mins => $2::int))`,
+                        [id, STALE_CLAIM_MINUTES]
+                    ),
+                };
+            });
+            if (moved) return res.status(409).json({ error: 'Stock has just moved to this dashboard. Press the button again.' });
             if (!claimed.rowCount) return res.status(409).json({ error: 'Already in progress' });
 
             try {
@@ -1055,6 +1236,7 @@ router.post('/returns/:id', async (req, res) => {
                     const fresh = await getOrder(newOrderId);
                     newNumber = fresh?.order?.order_number ?? null;
                 } catch { /* the order exists either way */ }
+                newNumber = await nextOrderNumber().catch(() => null) ?? newNumber;
 
                 // Give the replacement a local row. Without one it existed
                 // only in Shopify, so it could never be marked delivered (the

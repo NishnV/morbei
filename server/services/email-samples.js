@@ -1,6 +1,6 @@
 import { captureMail, deliver } from './mailer.js';
 import { SHIPPING_COST_RUPEES } from './order-money.js';
-import { searchProducts } from './shopify-admin.js';
+import { findProducts } from './catalogue.js';
 import {
     sendOrderConfirmation, sendShipmentNotice, sendDeliveryNotice, sendOrderCancellation,
     sendRefundFailureAlert, sendFulfillmentFailureAlert, sendContactNotification, sendRestockRequest,
@@ -41,7 +41,7 @@ let products = { at: 0, list: null };
 async function sampleProducts() {
     if (products.list && Date.now() - products.at < PRODUCTS_TTL_MS) return products.list;
     try {
-        const found = (await searchProducts()).filter((p) => p.image && p.price > 0).slice(0, 2);
+        const found = (await findProducts()).filter((p) => p.image && p.price > 0).slice(0, 2);
         if (found.length) products = { at: Date.now(), list: found };
         return found.length ? found : FALLBACK;
     } catch (err) {
@@ -172,7 +172,7 @@ const SAMPLES = [
         }),
     },
     {
-        id: 'store-order-failed', group: 'Sent to the store', name: 'Alert: paid, but no Shopify order', store: true,
+        id: 'store-order-failed', group: 'Sent to the store', name: 'Alert: paid, but no order made', store: true,
         run: ({ lines }) => sendFulfillmentFailureAlert({
             orderId: 0, razorpayPaymentId: PAYMENT_ID, userEmail: CUSTOMER.email, amountPaise: orderOf(lines).total_amount, errorMessage: 'Sample error',
         }),

@@ -4,7 +4,8 @@ import { notifySlackError, notifySlackReturn } from '../services/slack.js';
 import { authenticate, optionalAuthenticate } from '../middleware/auth.js';
 import { sendReturnUpdate } from '../services/email.js';
 import { signUpload, uploadsConfigured } from '../services/cloudinary.js';
-import { sizeOptionsForVariant } from '../services/shopify-admin.js';
+import { sizeOptionsForVariant, gidToNumeric } from '../services/shopify-admin.js';
+import { isShopifyKey, ownStock, sizesFor } from '../services/stock.js';
 
 const router = Router();
 
@@ -79,6 +80,11 @@ function eligibility(order) {
     const days = Math.floor((Date.now() - new Date(order.delivered_at)) / 86400000);
     return { eligible: days <= RETURN_WINDOW_DAYS, basis: 'delivered_at', daysSinceDelivery: days };
 }
+
+/** The sizes a piece comes in, from whoever keeps the stock. */
+const sizesOf = async (variantId) => (
+    !isShopifyKey(variantId) || await ownStock() ? sizesFor(variantId) : sizeOptionsForVariant(gidToNumeric(variantId))
+);
 
 /** The order's line items, with the ones already under review marked. */
 async function itemsFor(order) {
@@ -211,7 +217,7 @@ router.post('/upload-signature', async (req, res) => {
  * offers sizes a piece was never cut in, and it hides any size outside the
  * list, so a customer could not ask to exchange into it at all.
  *
- * Shopify knows the real answer, so ask Shopify — the variants of the same
+ * Whoever keeps the stock knows the real answer — the variants of the same
  * product that differ from theirs only in size, with stock on each. Asked
  * lazily, for one item, at the moment the customer chooses an exchange,
  * rather than for every line of every order at lookup time: that would be
@@ -227,8 +233,8 @@ router.post('/upload-signature', async (req, res) => {
 router.post('/sizes', optionalAuthenticate, async (req, res) => {
     try {
         const b = req.body || {};
-        const variantId = String(b.variantId || '').split('/').pop();
-        if (!/^[0-9]+$/.test(variantId)) {
+        const variantId = String(b.variantId || '');
+        if (!/^(gid:\/\/(shopify|morbei)\/ProductVariant\/)?\d+$/.test(variantId)) {
             return res.status(400).json({ error: 'Bad request' });
         }
 
@@ -245,7 +251,7 @@ router.post('/sizes', optionalAuthenticate, async (req, res) => {
             return res.status(404).json({ error: 'We could not find an order with those details.' });
         }
 
-        const sizes = await sizeOptionsForVariant(variantId);
+        const sizes = await sizesOf(variantId);
         return res.json({ sizes: sizes || null });
     } catch (err) {
         // Not an error the customer should see. They get null and the form
@@ -324,7 +330,7 @@ router.post('/', optionalAuthenticate, async (req, res) => {
         if (resolution === 'exchange_size') {
             let run = null;
             try {
-                run = await sizeOptionsForVariant(String(item.variantId).split('/').pop());
+                run = await sizesOf(item.variantId);
             } catch { /* leave it to approval */ }
             if (run?.length) {
                 const wanted = String(exchangeSize).trim().toUpperCase();

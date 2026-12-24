@@ -4,6 +4,7 @@ import { get, all, run } from '../db/pg.js';
 import { getCachedTracking } from '../services/order-tracking.js';
 import { notifySlackError } from '../services/slack.js';
 import { orderMoney } from '../services/order-money.js';
+import { ownStock, parcelOf } from '../services/stock.js';
 
 const router = Router();
 
@@ -34,32 +35,36 @@ function serializeOrder(o) {
 // Orders delivered long ago will never change again; skip the lookup entirely.
 const TRACKING_MAX_AGE_DAYS = 60;
 
-// Attach live fulfillment/tracking from Shopify. Only paid orders that have a
-// Shopify order are worth looking up; anything else keeps local status only.
-async function withTracking(order) {
-    if (!order.shopifyOrderId || order.status === 'cancelled') return order;
+// Attach how far the parcel has got: what we wrote down, and for orders made
+// in Shopify, what it says, for as long as orders are kept there.
+async function withTracking(row) {
+    const order = serializeOrder(row);
+    if (order.status === 'cancelled') return order;
+    const known = { ...order, ...parcelOf(row) };
+    if (!order.shopifyOrderId || await ownStock()) return known;
 
     // Already known to have landed — the state cannot change again, and the
     // local column answers the question without an external call.
-    if (order.deliveredAt) return order;
+    if (order.deliveredAt) return known;
 
     const ageDays = (Date.now() - new Date(order.createdAt).getTime()) / 86400000;
-    if (ageDays > TRACKING_MAX_AGE_DAYS) return order;
+    if (ageDays > TRACKING_MAX_AGE_DAYS) return known;
 
     const tracking = await getCachedTracking(order.shopifyOrderId);
-    if (!tracking) return order;
+    if (!tracking) return known;
+    const parcel = parcelOf(row, tracking);
 
     // The first time Shopify reports a delivery, write it down. The returns
     // window is measured from this timestamp and nothing else sets it, so
     // without this the seven days could never start counting.
-    if (tracking.shipmentStatus === 'delivered') {
+    if (parcel.shipmentStatus === 'delivered') {
         const deliveredAt = new Date().toISOString();
         run('UPDATE orders SET delivered_at = now() WHERE id = $1 AND delivered_at IS NULL', [order.id])
             .catch(err => console.error(`Could not record delivery for order ${order.id}:`, err.message));
-        return { ...order, ...tracking, deliveredAt };
+        return { ...order, ...parcel, deliveredAt };
     }
 
-    return { ...order, ...tracking };
+    return { ...order, ...parcel };
 }
 
 // List all orders for authenticated user
@@ -99,7 +104,7 @@ router.post('/lookup', async (req, res) => {
             return res.status(404).json({ error: 'We could not find an order with those details.' });
         }
 
-        const full = await withTracking(serializeOrder(order));
+        const full = await withTracking(order);
 
         // Least privilege for an unauthenticated caller, as a list of what
         // may go out rather than of what may not.
@@ -161,7 +166,7 @@ router.get('/', authenticate, async (req, res) => {
               ORDER BY created_at DESC`,
             req.user.gsid ? [req.user.id, req.user.gsid] : [req.user.id]
         );
-        const enriched = await Promise.all(orders.map(o => withTracking(serializeOrder(o))));
+        const enriched = await Promise.all(orders.map(withTracking));
         res.json(enriched);
     } catch (err) {
         console.error(err);
@@ -181,7 +186,7 @@ router.get('/:id', authenticate, async (req, res) => {
             req.user.gsid ? [req.params.id, req.user.id, req.user.gsid] : [req.params.id, req.user.id]
         );
         if (!order) return res.status(404).json({ error: 'Order not found' });
-        res.json(await withTracking(serializeOrder(order)));
+        res.json(await withTracking(order));
     } catch (err) {
         console.error(err);
         notifySlackError('get order failed', err).catch(() => {});

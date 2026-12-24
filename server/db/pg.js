@@ -102,7 +102,8 @@ export async function initDB() {
         -- rows claimed before this column existed — treated as "don't fast-release".
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ;
 
-        -- Shopify's sequential, customer-facing order number (#1001, #1002…).
+        -- The sequential, customer-facing order number (#1001, #1002…). Given
+        -- out by Shopify until stock and orders moved here, and by shop_mode since.
         -- shopify_order_id is the internal 13-digit id — never show that to customers.
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS shopify_order_number BIGINT;
 
@@ -633,5 +634,51 @@ export async function initDB() {
             error TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_backup_runs_good ON backup_runs (started_at DESC) WHERE ok;
+
+        -- Stock and orders kept here instead of in Shopify; see
+        -- services/stock.js. No row, or own_stock false, means Shopify.
+        -- last_order_number is set the first time it is switched on, and
+        -- from then on every order takes its number from here.
+        CREATE TABLE IF NOT EXISTS shop_mode (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            own_stock BOOLEAN NOT NULL,
+            last_order_number BIGINT NOT NULL,
+            changed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        -- Pieces set aside while someone pays.
+        CREATE TABLE IF NOT EXISTS stock_holds (
+            order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+            variant_id INTEGER NOT NULL REFERENCES product_variants(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL,
+            quantity INTEGER NOT NULL CHECK (quantity > 0),
+            expires_at TIMESTAMPTZ NOT NULL,
+            PRIMARY KEY (order_id, variant_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_stock_holds_variant ON stock_holds (variant_id);
+        CREATE INDEX IF NOT EXISTS idx_stock_holds_user ON stock_holds (user_id);
+        -- Every change to a stock number, and why.
+        CREATE TABLE IF NOT EXISTS stock_moves (
+            id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            variant_id INTEGER NOT NULL REFERENCES product_variants(id) ON DELETE CASCADE,
+            change INTEGER NOT NULL,
+            stock_after INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            order_id INTEGER REFERENCES orders(id),
+            return_id INTEGER REFERENCES returns(id),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_stock_moves_variant ON stock_moves (variant_id, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_stock_moves_order ON stock_moves (order_id) WHERE order_id IS NOT NULL;
+        -- [stock, price, old price] as Shopify last had them from us, so a
+        -- change somebody makes over there can be told apart from ours.
+        ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS shopify_seen JSONB;
+
+        -- The parcel. Shopify is only asked about an order with no shipped_at.
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipped_at TIMESTAMPTZ;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_company TEXT;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_number TEXT;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_url TEXT;
+        -- Paid for after its hold ran out, and sold by then: what is missing.
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS stock_short TEXT;
     `);
 }

@@ -30,6 +30,7 @@ import { startBackups, backupStatus } from './services/backup.js';
 import accountRoutes from './routes/account.js';
 import { forgetCopies } from './services/address-book.js';
 import { adminToken, tokenStatus } from './services/shopify-token.js';
+import { ownStock } from './services/stock.js';
 import { SHOPIFY_API_VERSION } from './services/shopify-version.js';
 import { verifyMail, mailTarget } from './services/mailer.js';
 
@@ -291,7 +292,7 @@ app.get('/api/health/ready', async (_req, res) => {
     } catch {
       shopify = 'unreachable';
     }
-    const body = { status: shopify === 'ok' ? 'ok' : 'degraded', db: 'ok', shopify, auth: tokenStatus(), welcomeDiscount, backup: await backupStatus() };
+    const body = { status: shopify === 'ok' ? 'ok' : 'degraded', db: 'ok', shopify, auth: tokenStatus(), welcomeDiscount, stock: await ownStock() ? 'ours' : 'shopify', backup: await backupStatus() };
     res.status(shopify === 'ok' ? 200 : 503).json(body);
   } catch (err) {
     console.error('Readiness check failed:', err.message);

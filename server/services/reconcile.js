@@ -5,6 +5,7 @@ import { notifySlackError } from './slack.js';
 import { listOrdersTracking, setOrderEmail } from './shopify-admin.js';
 import { sendShipmentNotice } from './email.js';
 import { recipientFor } from './recipient.js';
+import { clearOldHolds, ownStock } from './stock.js';
 
 /**
  * Sweep for orders where money was captured but fulfilment never completed.
@@ -94,7 +95,7 @@ export async function reconcileStuckOrders() {
             if (!result.alreadyProcessed) {
                 recovered++;
                 const msg = `Recovered stranded order ${order.id} (payment ${paymentId}, `
-                    + `₹${Number(order.total_amount) / 100}) — Shopify order ${result.shopifyOrderId}`;
+                    + `₹${Number(order.total_amount) / 100}) — it is now order #${result.orderNumber || order.id}`;
                 console.warn(msg);
                 notifySlackError('Order recovered by reconciler', new Error(msg)).catch(() => {});
             }
@@ -131,6 +132,8 @@ const SHIPPED_LOOK_BACK_DAYS = 30;
  * would make every later sweep announce the same parcel again.
  */
 export async function notifyShippedOrders() {
+    // Orders kept here are shipped from the dashboard, which tells the customer itself.
+    if (await ownStock()) return { checked: 0, sent: 0 };
     const pending = await all(
         // SELECT *, not a column list. The shipment notice reads
         // total_amount, shipping_method, shipping_address and created_at
@@ -228,6 +231,7 @@ const EMAIL_BACKFILL_AFTER_MINUTES = 15;
  * that closes by itself.
  */
 export async function backfillOrderEmails() {
+    if (await ownStock()) return { checked: 0, set: 0 };
     const candidates = await all(
         // COALESCE, not u.email: an address corrected on the order is the
         // one Shopify should be told about. Taking the account's would hand
@@ -290,7 +294,7 @@ export async function reportAbandonedRecoveries() {
     for (const order of giving_up) {
         notifySlackError(
             `GIVING UP on order ${order.id} — ₹${Number(order.total_amount) / 100} captured `
-            + `(Razorpay ${order.razorpay_payment_id}) and no Shopify order after ${LOOK_BACK_HOURS}h. `
+            + `(Razorpay ${order.razorpay_payment_id}) and no order made after ${LOOK_BACK_HOURS}h. `
             + 'The reconciler will stop retrying it. Fulfil or refund this by hand.',
             new Error('reconciler look-back window exceeded')
         ).catch(() => {});
@@ -300,7 +304,7 @@ export async function reportAbandonedRecoveries() {
 
 export async function releaseStrandedCancellations() {
     const stranded = await all(
-        `SELECT id, status, refund_id, total_amount
+        `SELECT id, status, refund_id, total_amount, shopify_order_number
            FROM orders
           WHERE cancel_claimed_at IS NOT NULL
             AND status NOT IN ('cancelled')
@@ -312,9 +316,9 @@ export async function releaseStrandedCancellations() {
     for (const order of stranded) {
         if (order.refund_id) {
             notifySlackError(
-                `Cancellation did not finish for order ${order.id} — Razorpay refund ${order.refund_id} `
+                `Cancellation did not finish for order #${order.shopify_order_number || order.id} — Razorpay refund ${order.refund_id} `
                 + `(₹${Number(order.total_amount) / 100}) WAS issued but the order is still '${order.status}'. `
-                + 'Cancel it in Shopify and mark it cancelled by hand.',
+                + 'Press CANCEL & REFUND on it in the dashboard to finish. It will not be refunded twice.',
                 new Error('stranded cancellation with refund issued')
             ).catch(() => {});
             continue;
@@ -359,6 +363,8 @@ export function startReconciler() {
                 console.error('Stranded cancellation sweep failed:', err.message);
                 notifySlackError('Stranded cancellation sweep failed', err).catch(() => {});
             }
+
+            clearOldHolds().catch((err) => console.error('Old stock holds not cleared:', err.message));
 
             // Separately caught: a Shopify outage must not stop the sweep that
             // recovers captured payments, which is the one that involves money.

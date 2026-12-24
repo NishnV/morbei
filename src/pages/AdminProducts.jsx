@@ -3,10 +3,11 @@ import { adminAPI } from '../lib/api';
 import { uploadProductPhoto, thumb } from '../lib/productPhotos';
 
 /**
- * Our own copy of the products, on its way to replacing Shopify's.
+ * Our own products, and who keeps their stock.
  *
- * Customers still see Shopify's until the shop is switched over, and this
- * screen says so. The rules are in server/services/catalogue.js.
+ * Shopify keeps stock, prices and orders until the switch at the bottom of
+ * this page is pressed; then they are kept here. The rules are in
+ * server/services/catalogue.js and server/services/stock-switch.js.
  */
 
 const rs = (n) => `RS. ${Number(n).toLocaleString('en-IN')}`;
@@ -35,13 +36,51 @@ const DETAILS = [
     ['shipping', 'SHIPPING', null, 4],
 ];
 
+/* ── What happened to the stock ── */
+
+const REASONS = {
+    start: 'STARTED COUNTING HERE', sold: 'SOLD', cancelled: 'ORDER CANCELLED', returned: 'RETURNED',
+    exchange: 'SENT AS A REPLACEMENT', edited: 'CHANGED IN THE DASHBOARD', added: 'NEW SIZE',
+};
+
+const History = ({ token, id }) => {
+    const [moves, setMoves] = useState(null);
+    const [error, setError] = useState('');
+    const show = () => adminAPI.products.history(token, id).then((r) => setMoves(r.moves), (err) => setError(err.message));
+
+    if (error) return <p className="dash-error" role="alert">{error}</p>;
+    if (!moves) return <button type="button" className="ret-btn ret-btn--ghost" onClick={show}>SHOW IT</button>;
+    if (!moves.length) return <p className="dash-note">NOTHING YET.</p>;
+    return (
+        <div className="prod-scroll">
+            <table className="dash-table prod-history">
+                <thead><tr><th>WHEN</th><th>SIZE</th><th>WHAT</th><th>CHANGE</th><th>LEFT</th></tr></thead>
+                <tbody>
+                    {moves.map((m, i) => (
+                        <tr key={i}>
+                            <td>{when(m.at).toUpperCase()}</td>
+                            <td>{m.size}</td>
+                            <td>{REASONS[m.reason] || m.reason.toUpperCase()}{m.orderNumber ? ` · #${m.orderNumber}` : ''}</td>
+                            <td>{m.reason === 'start' ? '—' : m.change > 0 ? `+${m.change}` : m.change}</td>
+                            <td>{m.after}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    );
+};
+
 /* ── One product ── */
 
-const Editor = ({ token, product, collections, onDone, onCancel }) => {
-    const [form, setForm] = useState(product);
+const Editor = ({ token, product, collections, own, onDone, onCancel }) => {
+    // stockSeen goes back with the form, so that a sale made meanwhile is
+    // noticed instead of being written over.
+    const [opened] = useState(() => ({ ...product, variants: product.variants.map((v) => ({ ...v, stockSeen: v.stock, locked: v.fromShopify && !own })) }));
+    const [form, setForm] = useState(opened);
     const [busy, setBusy] = useState('');
     const [error, setError] = useState('');
-    const changed = form !== product;
+    const changed = form !== opened;
 
     // The dashboard is one page, so leaving it is the only thing the
     // browser can warn about; CANCEL asks for itself.
@@ -227,13 +266,13 @@ const Editor = ({ token, product, collections, onDone, onCancel }) => {
                                             </select>
                                         )}</td>
                                     )}
-                                    <td>{v.fromShopify ? v.price : (
+                                    <td>{v.locked ? v.price : (
                                         <input className="ret-note" type="number" min="1" step="0.01" required value={v.price} aria-label={`Price of ${v.size}`} onChange={(e) => setVariant(i, { price: e.target.value })} />
                                     )}</td>
-                                    <td>{v.fromShopify ? (v.compareAt ?? '—') : (
+                                    <td>{v.locked ? (v.compareAt ?? '—') : (
                                         <input className="ret-note" type="number" min="1" step="0.01" value={v.compareAt ?? ''} aria-label={`Old price of ${v.size}`} onChange={(e) => setVariant(i, { compareAt: e.target.value })} />
                                     )}</td>
-                                    <td>{v.fromShopify ? v.stock : (
+                                    <td>{v.locked ? v.stock : (
                                         <input className="ret-note" type="number" min="0" step="1" value={v.stock} aria-label={`Stock of ${v.size}`} onChange={(e) => setVariant(i, { stock: e.target.value })} />
                                     )}</td>
                                     <td>{!v.fromShopify && <button type="button" className="dash-range-btn" onClick={() => drop('variants', i)}>REMOVE</button>}</td>
@@ -244,16 +283,23 @@ const Editor = ({ token, product, collections, onDone, onCancel }) => {
                 </div>
                 <div className="nl-chosen-actions prod-size-actions">
                     <button type="button" className="ret-btn ret-btn--ghost" onClick={addSize}>ADD SIZE</button>
-                    {form.variants.filter((v) => !v.fromShopify).length > 1 && (
+                    {form.variants.filter((v) => !v.locked).length > 1 && (
                         <button type="button" className="ret-btn ret-btn--ghost" onClick={() => patch((f) => ({
-                            variants: f.variants.map((v) => (v.fromShopify ? v : { ...v, price: f.variants[0].price, compareAt: f.variants[0].compareAt })),
+                            variants: f.variants.map((v) => (v.locked ? v : { ...v, price: f.variants[0].price, compareAt: f.variants[0].compareAt })),
                         }))}>USE THE FIRST PRICE FOR ALL</button>
                     )}
                 </div>
                 <p className="nl-hint">
                     An old price shows crossed out next to the price.
-                    {form.variants.some((v) => v.fromShopify) && ' Change prices and stock in Shopify for now: that is what checkout charges and counts. They are copied from there.'}
+                    {form.variants.some((v) => v.locked) && ' Change prices and stock in Shopify for now: that is what checkout charges and counts. They are copied from there.'}
+                    {own && ' Stock is what is left to sell. It goes down by itself when an order is paid. To stop selling a size, set its stock to 0.'}
                 </p>
+                {own && (
+                    <>
+                        <h2 className="dash-subtitle">STOCK HISTORY</h2>
+                        <History token={token} id={product.id} />
+                    </>
+                )}
 
                 <h2 className="dash-subtitle">GOOGLE</h2>
                 <Field label="TITLE" hint="Optional. The product name is used when empty."><input className="ret-note" value={form.seoTitle} maxLength={200} onChange={set('seoTitle')} /></Field>
@@ -264,7 +310,7 @@ const Editor = ({ token, product, collections, onDone, onCancel }) => {
             {error && <p className="dash-error" role="alert">{error}</p>}
             <div className="ret-actions prod-save">
                 <button className="ret-btn" type="submit" disabled={Boolean(busy) || !changed}>{busy || 'SAVE'}</button>
-                {product.fromShopify && product.edited && (
+                {!own && product.fromShopify && product.edited && (
                     <button type="button" className="ret-btn ret-btn--ghost" disabled={Boolean(busy)}
                         onClick={() => window.confirm(`Drop every change made here to ${product.title} and use Shopify's version?`)
                             && act('COPYING…', () => adminAPI.products.reset(token, product.id), `${product.title.toUpperCase()} MATCHES SHOPIFY AGAIN.`)}>
@@ -280,6 +326,44 @@ const Editor = ({ token, product, collections, onDone, onCancel }) => {
                 )}
             </div>
         </form>
+    );
+};
+
+/* ── Who keeps the stock and orders ── */
+
+const StockSwitch = ({ token, stock, serving, busy, act, reload, done }) => {
+    const go = (own) => {
+        if (!window.confirm(own
+            ? 'Keep stock and orders here from now on?\n\nStock, prices and new products are then changed in this dashboard only. Tell everyone who changes them in Shopify first.\n\nThis takes about half a minute. You can go back.'
+            : 'Give stock and orders back to Shopify?\n\nOur numbers are sent there first. Orders made here stay here, and are still shipped from here.')) return;
+        act(async () => {
+            const r = await adminAPI.products.switchStock(token, own);
+            await reload();
+            done(own
+                ? `STOCK AND ORDERS ARE KEPT HERE NOW. THE NEXT ORDER IS #${r.nextOrder}. PLACE ONE TEST ORDER AND CANCEL IT.`
+                : 'STOCK AND ORDERS ARE BACK IN SHOPIFY.',
+            own ? [] : [
+                r.onlyHere.length && `Shopify has never heard of some sizes of these, so they are out of the shop: ${r.onlyHere.join(', ')}.`,
+                r.gone.length && `These were deleted in Shopify, so they are out of the shop: ${r.gone.join(', ')}.`,
+            ].filter(Boolean));
+        });
+    };
+    return (
+        <>
+            <h2 className="dash-subtitle">STOCK AND ORDERS</h2>
+            {stock.own ? (
+                <>
+                    <p className="dash-note prod-warning">KEPT HERE since {when(stock.since)}. Our numbers are also sent to Shopify every few minutes, so that going back is safe.</p>
+                    {stock.mirror?.error && <p className="dash-error">SHOPIFY DID NOT TAKE THE LAST UPDATE: {stock.mirror.error}. THE SHOP IS NOT AFFECTED.</p>}
+                    <button type="button" className="ret-btn ret-btn--ghost" disabled={busy} onClick={() => go(false)}>GO BACK TO SHOPIFY</button>
+                </>
+            ) : (
+                <>
+                    <p className="dash-note prod-warning">KEPT IN SHOPIFY. Press the button at a quiet time to keep them here instead.</p>
+                    <button type="button" className="ret-btn" disabled={busy || !serving} onClick={() => go(true)}>{busy ? 'WORKING…' : 'KEEP STOCK AND ORDERS HERE'}</button>
+                </>
+            )}
+        </>
     );
 };
 
@@ -343,10 +427,13 @@ const AdminProducts = ({ token }) => {
         });
     };
 
+    const { photos } = data || {};
+    // The page and the server are updated separately, a few minutes apart.
+    const own = Boolean(data?.stock?.own);
     const open = data?.products.find((p) => p.id === openId);
     if (open) {
         return (
-            <Editor key={`${open.id}-${open.version}`} token={token} product={open} collections={data.collections}
+            <Editor key={`${open.id}-${open.version}`} token={token} product={open} collections={data.collections} own={own}
                 onCancel={() => { setOpenId(null); load(); }}
                 onDone={async (done, result) => {
                     await load();
@@ -359,11 +446,12 @@ const AdminProducts = ({ token }) => {
         );
     }
 
-    const { photos } = data || {};
     return (
         <>
             <p className="dash-note prod-warning">
-                {data?.serving
+                {own
+                    ? 'LIVE. Customers see the products on this page. Change everything here: stock, prices, photos, new products and new sizes. Do not change them in Shopify.'
+                    : data?.serving
                     ? 'LIVE. Customers see the products on this page. Change names, photos and text here. Change prices and stock in Shopify: they are copied here every few minutes. New products and new sizes still have to be added in Shopify: checkout cannot sell them otherwise yet.'
                     : 'NOT LIVE YET. Customers still see the products in Shopify, so keep changing prices, stock and photos there. Changes made here are saved, but nobody sees them until the shop is switched over.'}
             </p>
@@ -374,12 +462,12 @@ const AdminProducts = ({ token }) => {
 
             {data && (
                 <>
-                    <div className="nl-bar">
+                    {!own && <div className="nl-bar">
                         <button className="ret-btn" disabled={busy} onClick={copy}>
                             {busy ? 'WORKING…' : data.products.length ? 'COPY AGAIN FROM SHOPIFY' : 'COPY FROM SHOPIFY'}
                         </button>
                         {data.copiedAt && <span className="nl-hint">LAST COPIED {when(data.copiedAt).toUpperCase()}</span>}
-                    </div>
+                    </div>}
                     {photos.running && <p className="nl-ok" role="status">COPYING PHOTOS: {photos.left} LEFT.</p>}
                     {!photos.running && photos.left > 0 && (
                         <p className="dash-error">
@@ -403,8 +491,8 @@ const AdminProducts = ({ token }) => {
                                 <div className="prod-row-text">
                                     <header className="ret-head">
                                         <span className="ret-product">{p.title}</span>
-                                        {p.edited && p.fromShopify && <span className="ret-status ret-status--requested">CHANGED HERE</span>}
-                                        {!p.fromShopify && <span className="ret-status ret-status--requested">ONLY HERE</span>}
+                                        {p.edited && p.fromShopify && !own && <span className="ret-status ret-status--requested">CHANGED HERE</span>}
+                                        {!p.fromShopify && !own && <span className="ret-status ret-status--requested">ONLY HERE</span>}
                                         <span className={`ret-status ret-status--${p.status === 'active' ? 'approved' : 'rejected'}`}>{p.status === 'active' ? 'IN SHOP' : 'HIDDEN'}</span>
                                     </header>
                                     <dl className="ret-meta">
@@ -425,6 +513,9 @@ const AdminProducts = ({ token }) => {
                         <button className="ret-btn" type="submit" disabled={busy}>CREATE</button>
                     </form>
                     <p className="nl-hint">It starts hidden. Add photos, sizes and a price next.</p>
+
+                    {data.stock && <StockSwitch token={token} stock={data.stock} serving={data.serving} busy={busy} act={act} reload={load}
+                        done={(text, list) => { setNote(text); setProblems(list); window.scrollTo(0, 0); }} />}
                 </>
             )}
         </>

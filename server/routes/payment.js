@@ -8,7 +8,8 @@ import { SHIPPING_COST_RUPEES, itemsPaiseOf } from '../services/order-money.js';
 import { checkCode, labelOf } from '../services/discount.js';
 import { notifySlackError } from '../services/slack.js';
 import { noticeLive } from '../services/catalogue.js';
-import { get, run, withTransaction } from '../db/pg.js';
+import { checkBag, holdStock, releaseHold, lockMode, ownStock, isShopifyKey, HOLD_MINUTES } from '../services/stock.js';
+import { get, run, pool, withTransaction } from '../db/pg.js';
 
 const router = Router();
 
@@ -98,7 +99,7 @@ function validateShippingAddress(addr) {
     return null;
 }
 
-// Step 1: Create Razorpay order — prices come from Shopify, never from the client
+// Step 1: Create Razorpay order — prices come from Shopify or our own tables, never from the client
 /**
  * Who may place a one-rupee test order.
  *
@@ -127,11 +128,71 @@ function mayPlaceTestOrder(user) {
     return Boolean(email) && TEST_ORDER_EMAILS.includes(email);
 }
 
+/** Refuse a bag line that could not have come from our own pages. */
+function checkLine(line) {
+    if (!line || typeof line.variantId !== 'string' || !gidToNumeric(line.variantId)
+        || !Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > MAX_QUANTITY_PER_LINE) {
+        throw Object.assign(new Error('Invalid cart line'), { statusCode: 400 });
+    }
+}
+
+/** Price and stock of every line, asked of Shopify. */
+async function checkInShopify(cartLines) {
+    // Availability is as authoritative as price: the client's `available`
+    // flag is a snapshot from page load and says nothing about now.
+    const checked = await Promise.all(cartLines.map(async (line) => {
+        // A size made in our dashboard, in a bag from before a switch back to Shopify.
+        if (!isShopifyKey(line.variantId)) {
+            return { inStock: false, remaining: 0, priced: { variantId: line.variantId, title: line.title, quantity: line.quantity, price: 0 } };
+        }
+        const variant = await getVariant(gidToNumeric(line.variantId));
+        return {
+            inStock: hasSufficientStock(variant, line.quantity),
+            remaining: trackedQuantity(variant),
+            priced: {
+                variantId: line.variantId,
+                title: line.title,
+                quantity: line.quantity,
+                price: parseFloat(variant.price), // authoritative price in rupees
+                image: line.image,
+                selectedOptions: line.selectedOptions,
+            },
+        };
+    }));
+    noticeLive(checked.map((c) => ({ variantId: c.priced.variantId, price: c.priced.price, stock: c.remaining })));
+    return checked;
+}
+
+/** Report every unavailable line at once — drip-feeding them one refresh
+ *  at a time is how you lose a customer who has already filled in an address. */
+function refuseUnavailable(checked) {
+    const unavailable = checked.filter(c => !c.inStock);
+    if (unavailable.length === 0) return;
+    throw Object.assign(
+        new Error(
+            unavailable.length === 1
+                ? `${unavailable[0].priced.title || 'An item'} is no longer available in the quantity requested`
+                : 'Some items in your bag are no longer available in the quantity requested'
+        ),
+        {
+            statusCode: 409,
+            outOfStock: unavailable.map(c => ({
+                variantId: c.priced.variantId,
+                title: c.priced.title,
+                requested: c.priced.quantity,
+                remaining: c.remaining,
+                // Someone else is paying for it this minute, and may not finish.
+                waiting: Boolean(c.waiting),
+            })),
+        }
+    );
+}
+
 /**
  * What a code would take off this bag, for the checkout page to show.
  *
  * Works signed out, because a guest has no session until they pay. Prices
- * come from Shopify here too. Nothing is reserved and nothing is promised:
+ * are the ones checkout charges. Nothing is reserved and nothing is promised:
  * create-order asks every question again, with the customer known.
  */
 router.post('/discount', optionalAuthenticate, async (req, res) => {
@@ -140,14 +201,10 @@ router.post('/discount', optionalAuthenticate, async (req, res) => {
         if (!Array.isArray(lines) || lines.length === 0 || lines.length > MAX_CART_LINES) {
             return res.status(400).json({ error: 'Your bag is empty.' });
         }
-        const priced = await Promise.all(lines.map(async (line) => {
-            const id = gidToNumeric(String(line?.variantId || ''));
-            const quantity = Number(line?.quantity);
-            if (!id || !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY_PER_LINE) {
-                throw Object.assign(new Error('Invalid cart line'), { statusCode: 400 });
-            }
-            return { price: parseFloat((await getVariant(id)).price), quantity };
-        }));
+        lines.forEach(checkLine);
+        const priced = await ownStock()
+            ? (await checkBag(pool, lines)).map((c) => c.priced)
+            : (await checkInShopify(lines)).map((c) => c.priced);
         const found = await checkCode({
             code: req.body.code, itemsPaise: itemsPaiseOf(priced), userId: req.user?.id || null,
         });
@@ -180,72 +237,17 @@ router.post('/create-order', authenticate, async (req, res) => {
             return res.status(400).json({ error: addrError });
         }
 
-        // Validate, re-price AND stock-check every line against Shopify.
-        // Availability is as authoritative as price: the client's `available`
-        // flag is a snapshot from page load and says nothing about now.
-        const checked = await Promise.all(cartLines.map(async (line) => {
-            const numericId = gidToNumeric(line.variantId);
-            const quantity = Number(line.quantity);
-            if (!numericId || !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY_PER_LINE) {
-                throw Object.assign(new Error('Invalid cart line'), { statusCode: 400 });
-            }
-            const variant = await getVariant(numericId);
-            return {
-                inStock: hasSufficientStock(variant, quantity),
-                remaining: trackedQuantity(variant),
-                priced: {
-                    variantId: line.variantId,
-                    title: line.title,
-                    quantity,
-                    price: parseFloat(variant.price), // authoritative price in rupees
-                    image: line.image,
-                    selectedOptions: line.selectedOptions,
-                },
-            };
-        }));
-
-        noticeLive(checked.map((c) => ({ variantId: c.priced.variantId, price: c.priced.price, stock: c.remaining })));
-
-        // Report every unavailable line at once — drip-feeding them one refresh
-        // at a time is how you lose a customer who has already filled in an address.
-        const unavailable = checked.filter(c => !c.inStock);
-        if (unavailable.length > 0) {
-            throw Object.assign(
-                new Error(
-                    unavailable.length === 1
-                        ? `${unavailable[0].priced.title || 'An item'} is no longer available in the quantity requested`
-                        : 'Some items in your bag are no longer available in the quantity requested'
-                ),
-                {
-                    statusCode: 409,
-                    outOfStock: unavailable.map(c => ({
-                        variantId: c.priced.variantId,
-                        title: c.priced.title,
-                        requested: c.priced.quantity,
-                        remaining: c.remaining,
-                    })),
-                }
-            );
-        }
-
-        const pricedLines = checked.map(c => c.priced);
+        cartLines.forEach(checkLine);
+        // With Shopify in charge this is asked before the transaction, not in
+        // it: a slow answer must not hold a database connection.
+        const fromShopify = await ownStock() ? null : await checkInShopify(cartLines);
+        if (fromShopify) refuseUnavailable(fromShopify);
 
         const method = shippingMethod === 'priority' ? 'priority' : 'standard';
         const shippingCost = SHIPPING_COST_RUPEES[method];
 
-        // Total in integer paise throughout: round each unit price to paise
-        // (exact for two-decimal INR), multiply by an integer quantity, then sum
-        // integers. Accumulating rupee floats and rounding once at the end also
-        // works today, but it stops being safe the moment per-line discounts or
-        // percentage tax land on this path.
-        // NOTE: pricedLines[].price stays in RUPEES — it is persisted in
-        // orders.items and rendered by the emails and order pages. Changing that
-        // shape would make every existing order row display 100x too high.
-        const itemsPaise = itemsPaiseOf(pricedLines);
-
-        // Everything above this line is untouched by test mode on purpose: a
-        // test order that skipped the stock check or the Shopify re-pricing
-        // would not be testing the thing that matters. Only the amount the
+        // Pricing and the stock check are untouched by test mode on purpose: a
+        // test order that skipped either would not be testing the thing that matters. Only the amount the
         // customer is charged changes, and only for an allowlisted account
         // that asked for it.
         const isTest = req.body.testOrder === true && mayPlaceTestOrder(req.user);
@@ -258,6 +260,26 @@ router.post('/create-order', authenticate, async (req, res) => {
         let totalPaise;
         const inserted = await withTransaction(async (db) => {
             const query = (text, params) => db.query(text, params);
+            const ours = await lockMode(db);
+            if (ours === Boolean(fromShopify)) {
+                throw Object.assign(new Error('The shop was being updated just then. Please try again.'), { statusCode: 409 });
+            }
+            // Kept still from this check until they are set aside below, so
+            // two people cannot both be sold the last one.
+            const checked = fromShopify || await checkBag(db, cartLines, { userId: req.user.id, lock: true });
+            refuseUnavailable(checked);
+            const pricedLines = checked.map((c) => c.priced);
+
+            // Total in integer paise throughout: round each unit price to paise
+            // (exact for two-decimal INR), multiply by an integer quantity, then sum
+            // integers. Accumulating rupee floats and rounding once at the end also
+            // works today, but it stops being safe the moment per-line discounts or
+            // percentage tax land on this path.
+            // NOTE: pricedLines[].price stays in RUPEES — it is persisted in
+            // orders.items and rendered by the emails and order pages. Changing that
+            // shape would make every existing order row display 100x too high.
+            const itemsPaise = itemsPaiseOf(pricedLines);
+
             let discount = null;
             if (req.body.discountCode) {
                 discount = await checkCode({
@@ -273,7 +295,7 @@ router.post('/create-order', authenticate, async (req, res) => {
             if (isTest) {
                 console.log(`Test order for ${req.user.email}: ₹${realTotalPaise / 100} charged as ₹1`);
             }
-            return (await query(
+            const saved = (await query(
                 `INSERT INTO orders (user_id, total_amount, shipping_method, shipping_address, items, status, is_test,
                                      guest_session_id, discount_code, discount_paise, shipping_paise)
                  VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10) RETURNING id`,
@@ -283,10 +305,19 @@ router.post('/create-order', authenticate, async (req, res) => {
                 [req.user.id, totalPaise, method, JSON.stringify(shippingAddress), JSON.stringify(pricedLines), isTest,
                  req.user.gsid || null, discount?.row.code || null, discountPaise, shippingCost * 100]
             )).rows[0];
+            if (ours) await holdStock(db, saved.id, req.user.id, checked);
+            return { ...saved, ours };
         });
 
         const receipt = `order_${inserted.id}`;
-        const razorpayOrder = await createRazorpayOrder(totalPaise, 'INR', receipt);
+        let razorpayOrder;
+        try {
+            razorpayOrder = await createRazorpayOrder(totalPaise, 'INR', receipt);
+        } catch (err) {
+            // Nobody can pay for this one, so nobody should wait for its pieces.
+            await releaseHold(inserted.id).catch(() => {});
+            throw err;
+        }
 
         await run('UPDATE orders SET razorpay_order_id = $1 WHERE id = $2', [razorpayOrder.id, inserted.id]);
 
@@ -296,6 +327,8 @@ router.post('/create-order', authenticate, async (req, res) => {
             amount: totalPaise,
             currency: 'INR',
             keyId: process.env.RAZORPAY_KEY_ID,
+            // The payment window closes itself when the hold on the pieces ends.
+            ...(inserted.ours ? { holdSeconds: HOLD_MINUTES * 60 } : {}),
             // Only ever true when the server agreed. The checkout must not
             // decide this for itself, or the banner lies.
             isTest,
@@ -419,6 +452,10 @@ router.post('/webhook', async (req, res) => {
                     ).catch(() => {});
                     order.status = 'pending';
                 }
+
+                // A cancelled one is not made. It is handed on so that the
+                // team hears about the money.
+                if (order.status === 'cancelled' && !order.refund_id) await fulfillPaidOrder(order, payment.id);
 
                 if (order.status === 'pending') {
                     await fulfillPaidOrder(order, payment.id);

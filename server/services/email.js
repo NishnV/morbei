@@ -998,7 +998,7 @@ export async function sendRefundFailureAlert({ orderId, orderNumber, paymentId, 
     const amount = (Number(amountPaise || 0) / 100).toFixed(2);
     // The number the team knows the order by. Our own row id was printed here
     // as "order #57", and somebody was asked to refund it by hand.
-    const which = orderNumber ? `order #${orderNumber}` : `an order with no Shopify number (our record ${orderId})`;
+    const which = orderNumber ? `order #${orderNumber}` : `an order with no number (our record ${orderId})`;
     await deliver({
         from: STORE_FROM,
         to: STORE_EMAIL,
@@ -1354,11 +1354,11 @@ export async function sendFulfillmentFailureAlert({ orderId, razorpayPaymentId, 
     await deliver({
         from: STORE_FROM,
         to: STORE_EMAIL,
-        subject: `⚠️ ACTION NEEDED: payment captured, no Shopify order created (our record ${orderId})`,
+        subject: `⚠️ ACTION NEEDED: payment captured, no order made (our record ${orderId})`,
         html: `
         <div style="font-family:Arial,sans-serif;max-width:600px;">
-            <h2 style="color:#b00020;">Payment captured but Shopify order creation FAILED</h2>
-            <p>The customer has been charged, but we could not confirm a Shopify order for it. The system tries again every hour for three days. Look for the order in Shopify before doing anything by hand: creating or refunding it while the retries are running can ship or refund it twice.</p>
+            <h2 style="color:#b00020;">Payment captured but the order was NOT made</h2>
+            <p>The customer has been charged, but we could not confirm an order for it. The system tries again every hour for three days. Look for the order in the dashboard, and in Shopify if orders are still kept there, before doing anything by hand: making or refunding it while the retries are running can ship or refund it twice.</p>
             <p><strong>Our record (not an order number):</strong> ${orderId}</p>
             <p><strong>Razorpay payment:</strong> ${esc(razorpayPaymentId)}</p>
             <p><strong>Customer:</strong> ${esc(userEmail)}</p>

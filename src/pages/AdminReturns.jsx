@@ -68,13 +68,16 @@ const AdminReturns = ({ token }) => {
         // Money leaving the account should not be one unguarded click.
         if (action === 'refund') {
             if (!window.confirm('Issue this refund to the customer now?')) return;
-            // Shopify is told about the return either way. Whether the piece
-            // goes back on sale is a judgement about its condition, and a
-            // damaged return must not silently reappear in stock.
+        }
+        // Whether the piece goes back on sale is a judgement about its
+        // condition: a damaged return must not silently reappear in stock.
+        // An exchange kept in Shopify never puts it back, so it does not ask.
+        if (action === 'refund' || (action === 'exchange' && extras.askRestock)) {
             extras.restockOnRefund = window.confirm(
-                'Put this piece back on sale in Shopify?\n\nOK = restock.  Cancel = record the return but leave it out of stock.'
+                'Put the piece that came back on sale again?\n\nOK = back in stock.  Cancel = leave it out of stock.'
             );
         }
+        delete extras.askRestock;
         setBusyId(id);
         setError('');
         try {
@@ -182,8 +185,11 @@ const AdminReturns = ({ token }) => {
                         {r.refundedPaise && (
                             <div><dt>REFUNDED</dt><dd>{rs(r.refundedPaise)}{r.refundId ? ` · ${r.refundId}` : ''}</dd></div>
                         )}
-                        {r.status === 'refunded' && (
+                        {r.status === 'refunded' && r.inShopify && (
                             <div><dt>IN SHOPIFY</dt><dd>{r.restockedAt ? 'RECORDED' : 'NOT RECORDED'}</dd></div>
+                        )}
+                        {['refunded', 'exchanged'].includes(r.status) && !r.inShopify && (
+                            <div><dt>BACK IN STOCK</dt><dd>{r.restockedAt ? 'YES' : 'NO'}</dd></div>
                         )}
                         {r.receivedAt && (
                             <div><dt>RECEIVED</dt><dd>{new Date(r.receivedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</dd></div>
@@ -203,7 +209,7 @@ const AdminReturns = ({ token }) => {
 
                     {r.adminNote && <p className="ret-text ret-text--dim">NOTE: {r.adminNote}</p>}
 
-                    {['requested', 'approved', 'in_transit', 'received', 'refunded'].includes(r.status) && (
+                    {(['requested', 'approved', 'in_transit', 'received', 'refunded'].includes(r.status) || (r.status === 'exchanged' && !r.inShopify)) && (
                         <div className="ret-actions">
                             {/* Only where it goes somewhere, and labelled with
                                 where. It was offered at every step, and a pickup
@@ -287,7 +293,7 @@ const AdminReturns = ({ token }) => {
                                 it is a separate call, kept non-fatal so the money
                                 still goes back. Offer the retry rather than leaving
                                 it as hand-work in two systems. */}
-                            {r.status === 'refunded' && !r.restockedAt && (
+                            {r.status === 'refunded' && !r.restockedAt && r.inShopify && (
                                 <button
                                     className="ret-btn ret-btn--ghost"
                                     disabled={busyId === r.id}
@@ -301,6 +307,17 @@ const AdminReturns = ({ token }) => {
                                 </button>
                             )}
 
+                            {['refunded', 'exchanged'].includes(r.status) && !r.restockedAt && !r.inShopify && (
+                                <button
+                                    className="ret-btn ret-btn--ghost"
+                                    disabled={busyId === r.id}
+                                    onClick={() => window.confirm(`Put the returned ${r.product}${r.orderedSize ? `, size ${r.orderedSize},` : ''} back in stock?`)
+                                        && act(r.id, 'restock')}
+                                >
+                                    PUT BACK IN STOCK
+                                </button>
+                            )}
+
                             {/* Size exchanges only. A request for another product,
                                 from before that option was withdrawn, has nothing
                                 to send automatically: refund it, or ask the
@@ -310,8 +327,8 @@ const AdminReturns = ({ token }) => {
                                     className="ret-btn"
                                     disabled={busyId === r.id}
                                     onClick={() => {
-                                        if (!window.confirm(`Raise a free replacement order in Shopify now?\n\n${r.product} in size ${r.exchangeSize}`)) return;
-                                        act(r.id, 'exchange');
+                                        if (!window.confirm(`Raise a free replacement order now?\n\n${r.product} in size ${r.exchangeSize}`)) return;
+                                        act(r.id, 'exchange', { askRestock: !r.inShopify });
                                     }}
                                 >
                                     SEND SIZE {r.exchangeSize}

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { get, all, run } from '../db/pg.js';
 import { requireDashboardToken } from '../middleware/adminToken.js';
-import { searchProducts } from '../services/shopify-admin.js';
+import { findProducts } from '../services/catalogue.js';
 import {
     normalizeContent, previewNewsletter, resolveAudience, publicCampaign, campaignStats,
     sendTest, startSend, stopSend,
@@ -174,10 +174,10 @@ router.get('/audience', async (req, res) => {
 
 router.get('/products', async (req, res) => {
     try {
-        res.json({ products: await searchProducts(String(req.query.q || '')) });
+        res.json({ products: await findProducts(String(req.query.q || '')) });
     } catch (err) {
         console.error('newsletter product search failed:', err.message);
-        res.status(502).json({ error: 'Could not search products in Shopify.' });
+        res.status(502).json({ error: 'Could not search the products.' });
     }
 });
 

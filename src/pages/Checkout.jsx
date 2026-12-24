@@ -566,6 +566,9 @@ const Checkout = () => {
                     contact: form.phone,
                 },
                 theme: { color: '#000000' },
+                // The pieces are set aside for this long, so the window must
+                // not stay open for longer.
+                ...(orderData.holdSeconds ? { timeout: orderData.holdSeconds } : {}),
                 handler: async (response) => {
                     // The money is captured by the time Razorpay calls this.
                     // Everything from here is about telling the customer so.
@@ -655,14 +658,16 @@ const Checkout = () => {
             // adding to bag and paying. Name the items so the fix is obvious.
             const outOfStock = err.data?.outOfStock;
             if (err.status === 409 && outOfStock?.length) {
+                const waiting = outOfStock.every(i => i.waiting);
                 setPaymentError(
                     outOfStock
                         .map(i => {
                             const name = (i.title || 'An item').toUpperCase();
+                            if (i.waiting) return `${name} — SOMEONE ELSE IS PAYING FOR THE LAST ONE`;
                             if (i.remaining > 0) return `${name} — ONLY ${i.remaining} LEFT`;
                             return `${name} — SOLD OUT`;
                         })
-                        .join(' · ') + ' · PLEASE UPDATE YOUR BAG'
+                        .join(' · ') + (waiting ? ' · PLEASE TRY AGAIN IN 15 MINUTES' : ' · PLEASE UPDATE YOUR BAG')
                 );
             } else if (err.data?.discountRejected) {
                 // Refused now that the server knows who is paying: used

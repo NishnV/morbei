@@ -4,20 +4,20 @@ import { getStatusLabel } from '../utils/orderStatus';
 import { shopifyImage } from '../utils/shopifyImage';
 
 /**
- * The order list, and the one place a delivery can be recorded.
+ * The order list: ship, mark delivered, cancel.
  *
- * Shopify has no delivered status on an order and no button for one: delivery
- * comes from posted fulfillment events, which carrier-integrated shipping
- * labels create and manual fulfillment never does. This store fulfils by
- * hand, so without this screen nothing would ever mark an order delivered —
- * the customer's tracker would stop at SHIPPED forever and the seven-day
- * returns window would have no date to count from.
+ * Nothing reports a delivery by itself. This store ships by hand, so without
+ * this screen the customer's tracker would stop at SHIPPED forever and the
+ * seven-day returns window would have no date to count from.
  */
 
 const rs = (paise) => (paise == null ? '—' : `RS. ${Math.round(paise / 100).toLocaleString('en-IN')}`);
 
 const date = (iso) =>
     iso ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—';
+
+/** Made, not shipped, and still there to ship. */
+const canShip = (o) => o.made && !o.deliveredAt && !o.shopifyOrderMissing && o.fulfillmentStatus !== 'fulfilled';
 
 const AdminOrders = ({ token }) => {
     const [orders, setOrders] = useState(null);
@@ -26,6 +26,8 @@ const AdminOrders = ({ token }) => {
     // Carrier and tracking for fulfilling without leaving this screen.
     const [carriers, setCarriers] = useState({});
     const [awbs, setAwbs] = useState({});
+    const [links, setLinks] = useState({});
+    const [note, setNote] = useState('');
     // The order whose email is being corrected, and the box's contents.
     const [editingEmail, setEditingEmail] = useState(null);
     const [emailDraft, setEmailDraft] = useState('');
@@ -82,17 +84,38 @@ const AdminOrders = ({ token }) => {
     const fulfil = async (order) => {
         const carrier = (carriers[order.id] || '').trim();
         const awb = (awbs[order.id] || '').trim();
+        const link = (links[order.id] || '').trim();
         if (!window.confirm(
             `Fulfil order #${order.orderNumber}?\n\n`
             + `${carrier || '(no carrier)'} ${awb || '(no tracking number)'}\n\n`
-            + 'This marks it shipped in Shopify and emails the customer the tracking. '
-            + 'Shopify will not send its own notification.'
+            + `This marks it shipped${order.inShopify ? ' in Shopify' : ''} and emails the customer the tracking.`
+            + `${order.inShopify ? ' Shopify will not send its own notification.' : ' It cannot be cancelled after that.'}`
         )) return;
         if (!confirmDeliverable(order, 'fulfil it')) return;
         setBusyId(order.id);
         setError('');
         try {
-            await adminAPI.fulfil(token, order.id, carrier, awb);
+            await adminAPI.fulfil(token, order.id, { carrier, trackingNumber: awb, trackingUrl: link });
+            await load();
+        } catch (err) {
+            setError(err.message);
+        } finally {
+            setBusyId(null);
+        }
+    };
+
+    const cancel = async (order) => {
+        const what = order.items.map((i) => `${i.title}${i.options ? ` (${i.options})` : ''} x${i.quantity}`).join('\n');
+        if (!window.confirm(
+            `Cancel order #${order.orderNumber || order.id} and refund ${rs(order.totalPaise)}?\n\n${what}\n\n`
+            + 'The money goes back to the customer, the pieces go back in stock and the customer is emailed. This cannot be undone.'
+        )) return;
+        setBusyId(order.id);
+        setError('');
+        setNote('');
+        try {
+            const r = await adminAPI.cancelOrder(token, order.id);
+            setNote(`ORDER #${order.orderNumber || order.id} CANCELLED${r.refunded ? `, ${rs(r.refundAmount * 100)} REFUNDED` : ''}.`);
             await load();
         } catch (err) {
             setError(err.message);
@@ -154,6 +177,7 @@ const AdminOrders = ({ token }) => {
     return (
         <>
             {error && <p className="dash-error">{error}</p>}
+            {note && <p className="nl-ok" role="status">{note}</p>}
             {orders && orders.length === 0 && <p className="dash-note">NO ORDERS YET.</p>}
 
             {orders?.map((o) => (
@@ -167,6 +191,12 @@ const AdminOrders = ({ token }) => {
                         </span>
                         <span className="ret-status">{getStatusLabel(o)}</span>
                     </header>
+
+                    {o.stockShort && (
+                        <p className="dash-error">
+                            PAID FOR AFTER IT SOLD OUT: {o.stockShort.toUpperCase()}. SEND IT IF YOU HAVE ONE, OR CANCEL AND REFUND.
+                        </p>
+                    )}
 
                     {/* The parcel, not a summary of it. Marking an order
                         delivered is a claim about specific garments reaching a
@@ -240,19 +270,17 @@ const AdminOrders = ({ token }) => {
                         {o.phone && <div><dt>PHONE</dt><dd>{o.phone}</dd></div>}
                         {o.address && <div><dt>SHIP TO</dt><dd>{o.address}</dd></div>}
                         <div><dt>PLACED</dt><dd>{date(o.createdAt)}</dd></div>
-                        <div><dt>SHOPIFY</dt><dd>{o.shopifyOrderMissing ? 'DELETED THERE' : (o.fulfillmentStatus || 'unfulfilled')}</dd></div>
-                        <div><dt>SHIPMENT</dt><dd>{o.shipmentStatus || '—'}</dd></div>
+                        {o.inShopify && <div><dt>SHOPIFY</dt><dd>{o.shopifyOrderMissing ? 'DELETED THERE' : (o.fulfillmentStatus || 'unfulfilled')}</dd></div>}
+                        {o.trackingCompany && <div><dt>CARRIER</dt><dd>{o.trackingCompany}</dd></div>}
                         {o.trackingNumber && <div><dt>AWB</dt><dd>{o.trackingNumber}</dd></div>}
+                        {o.trackingUrl && <div><dt>TRACKING LINK</dt><dd><a href={o.trackingUrl} target="_blank" rel="noreferrer">OPEN</a></dd></div>}
                         <div><dt>SHIPPED EMAIL</dt><dd>{date(o.shippedEmailAt)}</dd></div>
                         <div><dt>DELIVERED</dt><dd>{date(o.deliveredAt)}</dd></div>
                     </dl>
 
                     <div className="ret-actions">
-                        {/* Fulfilling used to mean leaving for Shopify and then
-                            waiting up to an hour for the sweep to tell the
-                            customer. The number typed here is the one they get. */}
-                        {o.status !== 'cancelled' && !o.deliveredAt && o.hasShopifyOrder
-                            && !o.shopifyOrderMissing && o.fulfillmentStatus !== 'fulfilled' && (
+                        {/* The number typed here is the one the customer gets. */}
+                        {canShip(o) && (
                             <>
                                 <input
                                     className="ret-note"
@@ -266,6 +294,13 @@ const AdminOrders = ({ token }) => {
                                     value={awbs[o.id] || ''}
                                     onChange={(e) => setAwbs((p) => ({ ...p, [o.id]: e.target.value }))}
                                 />
+                                <input
+                                    className="ret-note"
+                                    type="url"
+                                    placeholder="TRACKING LINK (OPTIONAL)"
+                                    value={links[o.id] || ''}
+                                    onChange={(e) => setLinks((p) => ({ ...p, [o.id]: e.target.value }))}
+                                />
                                 <button className="ret-btn" disabled={busyId === o.id} onClick={() => fulfil(o)}>
                                     FULFIL &amp; NOTIFY
                                 </button>
@@ -274,19 +309,16 @@ const AdminOrders = ({ token }) => {
                         {o.status !== 'cancelled' && !o.deliveredAt && (
                             <button
                                 className="ret-btn"
-                                disabled={busyId === o.id || !o.hasShopifyOrder || o.shopifyOrderMissing}
+                                disabled={busyId === o.id || !o.made || o.shopifyOrderMissing || (!o.inShopify && o.fulfillmentStatus !== 'fulfilled')}
                                 onClick={() => markDelivered(o)}
-                                title={
-                                    o.shopifyOrderMissing
-                                        ? 'The Shopify order was deleted — there is nothing to mark'
-                                        : !o.hasShopifyOrder
-                                            ? 'No Shopify order on this one'
-                                            : o.fulfillmentStatus !== 'fulfilled'
-                                                ? 'Not fulfilled in Shopify yet — this will be refused'
-                                                : ''
-                                }
+                                title={o.shopifyOrderMissing ? 'The Shopify order was deleted, so there is nothing to mark' : ''}
                             >
                                 MARK DELIVERED
+                            </button>
+                        )}
+                        {o.made && !o.isReplacement && !o.deliveredAt && o.fulfillmentStatus !== 'fulfilled' && (
+                            <button className="ret-btn ret-btn--ghost" disabled={busyId === o.id} onClick={() => cancel(o)}>
+                                CANCEL &amp; REFUND
                             </button>
                         )}
                         <button
@@ -300,10 +332,8 @@ const AdminOrders = ({ token }) => {
                         {o.shopifyOrderMissing && (
                             <span className="dash-note">SHOPIFY ORDER DELETED</span>
                         )}
-                        {!o.shopifyOrderMissing && o.fulfillmentStatus !== 'fulfilled'
-                            && o.hasShopifyOrder && !o.deliveredAt && o.status !== 'cancelled' && (
-                            <span className="dash-note">FULFIL BEFORE MARKING DELIVERED</span>
-                        )}
+                        {canShip(o) && <span className="dash-note">FULFIL BEFORE MARKING DELIVERED</span>}
+                        {o.cancelling && <span className="dash-note">{o.refunded ? 'REFUNDED, BUT NOT FINISHED CANCELLING. PRESS CANCEL & REFUND AGAIN' : 'BEING CANCELLED'}</span>}
                     </div>
                 </article>
             ))}

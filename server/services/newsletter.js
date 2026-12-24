@@ -3,7 +3,8 @@ import { get, all, run } from '../db/pg.js';
 import { deliver, deliverBatch, BATCH_SIZE } from './mailer.js';
 import { renderNewsletter, NEWSLETTER_SENDER, siteLink } from './email.js';
 import { describeDiscountCode } from './discount.js';
-import { productsByIds, listMarketingConsent } from './shopify-admin.js';
+import { listMarketingConsent } from './shopify-admin.js';
+import { findProductsByIds } from './catalogue.js';
 import { unsubscribeUrl, oneClickUrl } from './unsubscribe.js';
 import { notifySlackError, notifySlackNotice } from './slack.js';
 
@@ -48,7 +49,7 @@ export function normalizeContent(raw = {}) {
         productsTitle: oneLine(raw.productsTitle, LIMITS.productsTitle).toUpperCase(),
         products: [...new Set((Array.isArray(raw.products) ? raw.products : [])
             .map(String)
-            .filter((id) => /^gid:\/\/shopify\/Product\/\d+$/.test(id)))].slice(0, MAX_PRODUCTS),
+            .filter((id) => /^gid:\/\/(shopify|morbei)\/Product\/\d+$/.test(id)))].slice(0, MAX_PRODUCTS),
         ctaLabel: oneLine(raw.ctaLabel, LIMITS.ctaLabel).toUpperCase(),
         ctaLink: oneLine(raw.ctaLink, LIMITS.ctaLink),
     };
@@ -113,11 +114,11 @@ export async function resolveContent(content) {
     let products = [];
     if (c.products.length) {
         try {
-            const found = await productsByIds(c.products);
+            const found = await findProductsByIds(c.products);
             for (const id of c.products) {
                 const p = found.get(id);
-                if (!p) errors.push('A chosen product no longer exists in Shopify — remove it.');
-                else if (!p.active) errors.push(`${p.title} is not active in Shopify — remove it or make it active.`);
+                if (!p) errors.push('A chosen product no longer exists — remove it.');
+                else if (!p.active) errors.push(`${p.title} is hidden from the shop — remove it, or show it in the shop first.`);
                 else {
                     if (!p.image) warnings.push(`${p.title} has no photo.`);
                     if (!p.inStock) warnings.push(`${p.title} is out of stock.`);
@@ -126,7 +127,7 @@ export async function resolveContent(content) {
             }
         } catch (err) {
             console.error('newsletter product lookup failed:', err.message);
-            errors.push('Could not read the products from Shopify — try again in a moment.');
+            errors.push('Could not read the products — try again in a moment.');
             products = [];
         }
     }

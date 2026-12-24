@@ -1,17 +1,22 @@
 import crypto from 'node:crypto';
 import { pool, all, withTransaction } from '../db/pg.js';
-import { readCatalogue } from './shopify-admin.js';
+import { productsByIds, readCatalogue, searchProducts } from './shopify-admin.js';
 import { productColours } from './shopify-storefront.js';
 import { storePhoto, makeSizes, isProductPhoto, uploadsConfigured } from './cloudinary.js';
 import { notifySlackError } from './slack.js';
+import { mirrorToShopify } from './shopify-mirror.js';
+import { changeStock, lockMode, ownStock, productKey, variantKey } from './stock.js';
 
 /**
  * Our own copy of the products, which will replace Shopify's.
  *
- * Checkout still charges Shopify's prices and Shopify still counts the
- * stock, so those two always come from there, on every copy, and cannot be
+ * While Shopify keeps the stock (see services/stock.js), checkout charges its
+ * prices, so those two always come from there, on every copy, and cannot be
  * edited here: a price shown must be the price charged. Everything else on a
  * product follows Shopify until it is edited here, and is ours after that.
+ *
+ * Once stock and orders are kept here nothing is copied from Shopify any
+ * more. Prices and stock are edited here and sent the other way.
  *
  * SHIPPED DARK. The shop is only given these products while SERVER_CATALOGUE
  * is "true". While it is not, or while the copy is out of date, the browser
@@ -173,6 +178,11 @@ async function saveCopy(db, p) {
     return { id, keep };
 }
 
+/** Shopify's products are not wanted: stock and orders are kept here. */
+export class KeptHere extends Error {
+    constructor() { super('Products are kept here now, so there is nothing to copy from Shopify.'); }
+}
+
 /**
  * Take a copy. The words, prices and stock are saved together or not at all;
  * the photos follow in the background, because there are dozens and each is
@@ -185,6 +195,8 @@ export async function copyFromShopify(resetId = null) {
     if (products.length === 0) throw new Error('Shopify returned no products');
 
     const problems = [];
+    // Products the shop would be without.
+    const skipped = [];
     const ready = [];
     for (const p of products) {
         try {
@@ -192,13 +204,15 @@ export async function copyFromShopify(resetId = null) {
             if (ours.otherMedia) problems.push(`${p.title}: ${ours.otherMedia} video or 3D file was left out. Only photos are copied.`);
             ready.push(ours);
         } catch (err) {
-            problems.push(`${p.title} was not copied: ${err.message}.`);
+            skipped.push(`${p.title} was not copied: ${err.message}.`);
         }
     }
 
     const kept = await withTransaction(async (db) => {
         // Two copies at once would delete each other's rows halfway through.
         await db.query("SELECT pg_advisory_xact_lock(hashtext('catalogue-copy'))");
+        // Ours are the true ones now. Copying would put old numbers over them.
+        if (await lockMode(db)) throw new KeptHere();
         if (resetId) await db.query('UPDATE products SET edited_at = NULL, source_hash = NULL WHERE id = $1 AND shopify_id IS NOT NULL', [resetId]);
 
         const ids = new Map();
@@ -208,7 +222,7 @@ export async function copyFromShopify(resetId = null) {
                 'SELECT title FROM products WHERE handle = $1 AND shopify_id IS DISTINCT FROM $2', [p.handle, p.shopifyId]
             )).rows[0];
             if (taken) {
-                problems.push(`${p.title} was not copied: ${taken.title} here already uses its web address.`);
+                skipped.push(`${p.title} was not copied: ${taken.title} here already uses its web address.`);
                 continue;
             }
             const saved = await saveCopy(db, p);
@@ -251,7 +265,7 @@ export async function copyFromShopify(resetId = null) {
 
     forgetServed();
     copyPhotos();
-    return { products: ready.length, sizes: ready.reduce((n, p) => n + p.variants.length, 0), kept, problems };
+    return { products: ready.length, sizes: ready.reduce((n, p) => n + p.variants.length, 0), kept, skipped, problems: [...skipped, ...problems] };
 }
 
 /* ── Photos ── */
@@ -356,25 +370,30 @@ async function runSync() {
         return;
     }
     sync.running = true;
+    let ours = false;
     try {
-        const { problems } = await copyFromShopify();
+        ours = await ownStock();
+        const { problems } = ours ? { problems: [], sent: await mirrorToShopify() } : await copyFromShopify();
         sync.failures = 0;
         // Once per new problem, not every five minutes for as long as it lasts.
         const text = problems.join(' ');
         if (text && text !== sync.told) notifySlackError('Copying products from Shopify', new Error(text)).catch(() => {});
         sync.told = text;
     } catch (err) {
+        if (err instanceof KeptHere) return; // switched over while this was reading
         sync.failures += 1;
         console.error(`product sync failed (${sync.failures} in a row):`, err.message);
         if (sync.failures === WARN_AFTER_FAILURES) {
-            notifySlackError('Products have stopped updating from Shopify. The shop will read Shopify directly until this recovers.', err).catch(() => {});
+            notifySlackError(ours
+                ? 'Shopify is not taking our stock and prices. The shop is not affected, but do not go back to Shopify until this recovers.'
+                : 'Products have stopped updating from Shopify. The shop will read Shopify directly until this recovers.', err).catch(() => {});
         }
     } finally {
         sync.running = false;
-    }
-    if (sync.again) {
-        sync.again = false;
-        syncSoon();
+        if (sync.again) {
+            sync.again = false;
+            syncSoon();
+        }
     }
 }
 
@@ -393,14 +412,19 @@ export function startCatalogueSync() {
 
 /* ── What the shop is given ── */
 
+/** A sale handled by another server is not heard about here. */
+const SERVED_FOR_MS = 60 * 1000;
 let served = null;
+let servedAt = 0;
 export function forgetServed() { served = null; }
 
 async function buildServed() {
+    const ours = await ownStock();
+    // While Shopify sells them, what it has never heard of cannot be bought.
+    const sellable = (table) => (ours ? 'true' : `${table}.shopify_id IS NOT NULL`);
     const [products, variants, images, collections, members] = await Promise.all([
-        all("SELECT * FROM products WHERE status = 'active' AND shopify_id IS NOT NULL ORDER BY created_at, id"),
-        // Checkout sells by Shopify's id, so a size without one cannot be bought yet.
-        all('SELECT * FROM product_variants WHERE shopify_id IS NOT NULL ORDER BY position, id'),
+        all(`SELECT * FROM products WHERE status = 'active' AND ${sellable('products')} ORDER BY created_at, id`),
+        all(`SELECT * FROM product_variants WHERE ${sellable('product_variants')} ORDER BY position, id`),
         all('SELECT * FROM product_images ORDER BY position, id'),
         all('SELECT * FROM collections ORDER BY title'),
         all('SELECT collection_id, product_id FROM collection_products ORDER BY position, product_id'),
@@ -408,7 +432,7 @@ async function buildServed() {
     const copied = await all('SELECT max(copied_at) AS at FROM products');
     const of = (rows, id) => rows.filter((r) => r.product_id === id);
     const list = products.map((p) => ({
-        id: p.shopify_id,
+        id: productKey(p),
         handle: p.handle,
         title: p.title,
         description: htmlToText(p.description_html).replace(/\s+/g, ' '),
@@ -421,7 +445,7 @@ async function buildServed() {
         colors: p.colors,
         createdAt: p.created_at,
         variants: of(variants, p.id).map((v) => ({
-            id: v.shopify_id,
+            id: variantKey(v),
             size: v.size,
             color: v.color,
             price: Number(v.price_paise) / 100,
@@ -433,9 +457,10 @@ async function buildServed() {
         // Shopify's photo until ours is ready in every size, so nobody waits for one to be made.
         images: of(images, p.id).map((i) => ({ url: (i.sizes_made && i.url) || i.source_url || i.url, alt: i.alt || null, width: i.width, height: i.height })),
     })).filter((p) => p.variants.length > 0);
-    const gids = new Map(products.map((p) => [p.id, p.shopify_id]));
+    const gids = new Map(products.map((p) => [p.id, productKey(p)]));
     return {
-        copiedAt: copied[0].at ? copied[0].at.getTime() : 0,
+        // Ours does not go out of date.
+        copiedAt: ours ? Infinity : copied[0].at ? copied[0].at.getTime() : 0,
         body: {
             products: list,
             collections: collections.map((c) => ({
@@ -454,9 +479,10 @@ async function buildServed() {
 export async function servedCatalogue() {
     if (!catalogueEnabled()) return null;
     // The promise is what is kept, so a rush of visitors shares one read.
-    if (!served) {
+    if (!served || Date.now() - servedAt > SERVED_FOR_MS) {
         const mine = buildServed();
         served = mine;
+        servedAt = Date.now();
         mine.catch(() => { if (served === mine) served = null; });
     }
     const { copiedAt, body } = await served;
@@ -535,6 +561,43 @@ export async function listCatalogue() {
     };
 }
 
+/* ── For emails: the shape searchProducts and productsByIds give from Shopify ── */
+
+async function emailProducts() {
+    const [products, variants, images] = await Promise.all([
+        all('SELECT * FROM products ORDER BY created_at DESC, id DESC'),
+        all('SELECT * FROM product_variants ORDER BY position, id'),
+        all('SELECT * FROM product_images ORDER BY position, id'),
+    ]);
+    return products.map((p) => {
+        const sizes = variants.filter((v) => v.product_id === p.id);
+        const cheapest = sizes.reduce((low, v) => (!low || Number(v.price_paise) < Number(low.price_paise) ? v : low), null);
+        const photo = images.find((i) => i.product_id === p.id);
+        return {
+            id: productKey(p),
+            handle: p.handle,
+            title: p.title,
+            active: p.status === 'active',
+            inStock: sizes.some((v) => v.oversell || v.stock > 0),
+            image: photo ? photo.url || photo.source_url : null,
+            price: cheapest ? Number(cheapest.price_paise) / 100 : 0,
+            compareAt: cheapest?.compare_at_paise == null ? null : Number(cheapest.compare_at_paise) / 100,
+        };
+    });
+}
+
+export async function findProducts(text = '') {
+    if (!await ownStock()) return searchProducts(text);
+    const term = String(text).trim().toLowerCase();
+    return (await emailProducts()).filter((p) => p.active && p.title.toLowerCase().includes(term)).slice(0, 24);
+}
+
+export async function findProductsByIds(ids) {
+    if (!await ownStock()) return productsByIds(ids);
+    const wanted = new Set((ids || []).map(String));
+    return new Map((await emailProducts()).filter((p) => wanted.has(p.id)).map((p) => [p.id, p]));
+}
+
 /* ── Editing ── */
 
 class Refused extends Error {}
@@ -584,11 +647,13 @@ export const createProduct = (body) => answer(() => withTransaction(async (db) =
 export const updateProduct = (id, body) => answer(async () => {
     const result = await saveEdit(id, body);
     forgetServed();
+    syncSoon();
     copyPhotos(); // new photos need their sizes made
     return result;
 });
 
 const saveEdit = (id, body) => withTransaction(async (db) => {
+    const ours = await lockMode(db);
     const now = (await db.query('SELECT * FROM products WHERE id = $1 FOR UPDATE', [id])).rows[0];
     if (!now) refuse('That product no longer exists.');
     if (now.version !== Number(body.version)) {
@@ -612,7 +677,7 @@ const saveEdit = (id, body) => withTransaction(async (db) => {
     const colorNames = colors.map((c) => c.name);
     if (new Set(colorNames.map((n) => n.toLowerCase())).size !== colorNames.length) refuse('Two colours have the same name.');
 
-    const have = new Map((await db.query('SELECT * FROM product_variants WHERE product_id = $1', [id])).rows.map((v) => [v.id, v]));
+    const have = new Map((await db.query('SELECT * FROM product_variants WHERE product_id = $1 ORDER BY id FOR UPDATE', [id])).rows.map((v) => [v.id, v]));
     const variants = (Array.isArray(body.variants) ? body.variants : []).slice(0, 200).map((v) => {
         const old = v?.id == null ? null : have.get(Number(v.id));
         if (v?.id != null && !old) refuse('One of the sizes no longer exists. Open the product again.');
@@ -621,21 +686,30 @@ const saveEdit = (id, body) => withTransaction(async (db) => {
         const color = words(v.color, 40, 'A colour name');
         if (color ? !colorNames.includes(color) : colors.length) refuse(`Size ${size} needs one of the colours above.`);
         const label = `Size ${size}`;
-        // Checkout still charges and counts these in Shopify, so a price or a
+        // While checkout charges and counts these in Shopify, a price or a
         // stock number typed here would not be the true one.
-        const price = old?.shopify_id ? Number(old.price_paise) : rupees(v.price, label);
-        const compareAt = old?.shopify_id ? old.compare_at_paise
+        const locked = Boolean(old?.shopify_id) && !ours;
+        const price = locked ? Number(old.price_paise) : rupees(v.price, label);
+        const compareAt = locked ? old.compare_at_paise
             : v.compareAt === '' || v.compareAt == null ? null : rupees(v.compareAt, label);
-        if (!old?.shopify_id && compareAt !== null && compareAt <= price) refuse(`${label}: the old price must be higher than the price.`);
-        const stock = old?.shopify_id ? old.stock : Number(v.stock === '' ? 0 : v.stock);
-        if (!old?.shopify_id && (!Number.isInteger(stock) || stock < 0 || stock > 100000)) refuse(`${label}: stock must be a whole number.`);
+        if (!locked && compareAt !== null && compareAt <= price) refuse(`${label}: the old price must be higher than the price.`);
+        let stock = locked ? old.stock : Number(v.stock === '' ? 0 : v.stock);
+        if (!locked && old && stock === Number(v.stockSeen)) stock = old.stock; // not edited, so sales since then stand
+        else if (!locked) {
+            if (!Number.isInteger(stock) || stock < 0 || stock > 100000) refuse(`${label}: stock must be a whole number.`);
+            if (old && old.stock !== Number(v.stockSeen)) {
+                refuse(`${label}: the stock went from ${Number(v.stockSeen)} to ${old.stock} while you were editing. Press CANCEL, open the product again and redo your change.`);
+            }
+        }
         return { id: old?.id, size, color, price, compareAt, stock };
     });
     const pairs = variants.map((v) => `${v.size}|${v.color}`.toLowerCase());
     if (new Set(pairs).size !== pairs.length) refuse('The same size is listed twice.');
     const staying = new Set(variants.map((v) => v.id));
     for (const v of have.values()) {
-        if (v.shopify_id && !staying.has(v.id)) refuse(`Size ${v.size} is on past orders, so it cannot be removed.`);
+        if (!staying.has(v.id) && (v.shopify_id || await wasOrdered(db, v))) {
+            refuse(`Size ${v.size} is on past orders, so it cannot be removed.${ours ? ' Set its stock to 0 instead.' : ''}`);
+        }
     }
 
     const pictures = new Map((await db.query('SELECT * FROM product_images WHERE product_id = $1', [id])).rows.map((i) => [i.id, i]));
@@ -666,17 +740,19 @@ const saveEdit = (id, body) => withTransaction(async (db) => {
 
     await db.query('DELETE FROM product_variants WHERE product_id = $1 AND id <> ALL($2)', [id, variants.map((v) => v.id).filter(Boolean)]);
     for (const [position, v] of variants.entries()) {
-        const values = [id, v.size, v.color, v.price, v.compareAt, v.stock, position];
+        const values = [id, v.size, v.color, v.price, v.compareAt, position];
         if (v.id) {
             await db.query(
-                `UPDATE product_variants SET size = $2, color = $3, price_paise = $4, compare_at_paise = $5, stock = $6, position = $7
-                  WHERE product_id = $1 AND id = $8`, [...values, v.id]
+                `UPDATE product_variants SET size = $2, color = $3, price_paise = $4, compare_at_paise = $5, position = $6
+                  WHERE product_id = $1 AND id = $7`, [...values, v.id]
             );
+            await changeStock(db, v.id, v.stock - have.get(v.id).stock, 'edited');
         } else {
-            await db.query(
-                `INSERT INTO product_variants (product_id, size, color, price_paise, compare_at_paise, stock, position)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7)`, values
-            );
+            const added = (await db.query(
+                `INSERT INTO product_variants (product_id, size, color, price_paise, compare_at_paise, position)
+                 VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, values
+            )).rows[0];
+            await changeStock(db, added.id, v.stock, 'added');
         }
     }
 
@@ -704,8 +780,16 @@ const saveEdit = (id, body) => withTransaction(async (db) => {
     return { ok: true };
 });
 
-/** Only ones made here: anything that came from Shopify may be on an order. */
-export async function deleteProduct(id) {
-    const { rowCount } = await pool.query('DELETE FROM products WHERE id = $1 AND shopify_id IS NULL', [id]);
+const wasOrdered = async (db, v) => (await db.query(
+    'SELECT EXISTS (SELECT 1 FROM orders WHERE items LIKE $1) AS yes', [`%"${variantKey(v)}"%`]
+)).rows[0].yes;
+
+/** Only ones made here and never ordered. */
+export const deleteProduct = (id) => withTransaction(async (db) => {
+    await lockMode(db);
+    const sizes = (await db.query('SELECT * FROM product_variants WHERE product_id = $1 ORDER BY id FOR UPDATE', [id])).rows;
+    for (const v of sizes) if (v.shopify_id || await wasOrdered(db, v)) return false;
+    const { rowCount } = await db.query('DELETE FROM products WHERE id = $1 AND shopify_id IS NULL', [id]);
+    forgetServed();
     return rowCount > 0;
-}
+});
