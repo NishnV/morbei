@@ -483,7 +483,7 @@ const Editor = ({ token, id, onClose }) => {
                                         </div>
                                     </div>
                                 )}
-                                <button className="dash-signout nl-delete" onClick={remove}>DELETE DRAFT</button>
+                                <button className="nl-delete" onClick={remove}>DELETE DRAFT</button>
                             </>
                         )}
 

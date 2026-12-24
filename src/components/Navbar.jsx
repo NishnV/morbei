@@ -20,6 +20,8 @@ const Navbar = () => {
     const navigate = useNavigate();
     const location = useLocation();
     const isHomePage = location.pathname === '/';
+    // The shop's own menu, search and bag mean nothing there.
+    const isDashboard = location.pathname.startsWith('/dashboard');
 
     const lines = cart?.lines || [];
     const cartCount = lines.reduce((sum, l) => sum + l.quantity, 0);
@@ -50,7 +52,7 @@ const Navbar = () => {
 
     return (
         <>
-        <nav className={`navbar ${isScrolled ? 'scrolled' : ''} ${!isHomePage ? 'solid-bg' : ''}`}>
+        <nav className={`navbar ${isScrolled ? 'scrolled' : ''} ${!isHomePage ? 'solid-bg' : ''} ${isDashboard ? 'navbar--bare' : ''}`}>
             <div className="nav-container">
                 <div className="nav-left">
                     <button

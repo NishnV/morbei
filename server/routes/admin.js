@@ -799,7 +799,7 @@ router.get('/returns', async (req, res) => {
         const status = STATUSES.includes(req.query.status) ? req.query.status : null;
         const rows = await all(
             `SELECT r.*, o.total_amount, o.items AS order_items, o.razorpay_payment_id, o.delivered_at,
-                    o.discount_code, o.discount_paise, o.shopify_order_id,
+                    o.discount_code, o.discount_paise, o.shopify_order_id, o.is_test,
                     COALESCE((SELECT SUM(r2.refund_amount_paise) FROM returns r2
                                WHERE r2.order_id = r.order_id AND r2.status = 'refunded'), 0)
                       AS order_refunded_paise
@@ -815,6 +815,7 @@ router.get('/returns', async (req, res) => {
             ownStock: ours,
             returns: rows.map((r) => ({
                 id: r.id,
+                isTest: Boolean(r.is_test),
                 orderNumber: r.shopify_order_number,
                 email: r.email,
                 fullName: r.full_name,

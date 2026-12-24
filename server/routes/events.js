@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { run, all } from '../db/pg.js';
+import { variantKey } from '../services/stock.js';
 
 const router = Router();
 
@@ -52,14 +53,20 @@ router.post('/', async (req, res) => {
 });
 
 /**
- * The funnel, aggregated. Purchases come from the orders table rather than
+ * The overview, aggregated. Sales come from the orders table rather than
  * from site_events: a paid order is a fact, while a Purchase beacon is a
  * request that may never have been sent.
+ *
+ * Days are the shop's days, midnight to midnight in India, today included.
+ * One day means the last 24 hours.
  */
 export async function funnelSummary(days = 7) {
-    const since = `now() - interval '${Number(days)} days'`;
+    const n = Number(days);
+    const since = n === 1 ? "now() - interval '1 day'"
+        : `(date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') - interval '${n - 1} days') AT TIME ZONE 'Asia/Kolkata'`;
+    const day = (column) => `to_char(${column} AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD')`;
 
-    const [events, orders, daily, products] = await Promise.all([
+    const [events, tracking, orders, daily, products, sizes] = await Promise.all([
         all(`SELECT event,
                     COUNT(*)::int                      AS events,
                     COUNT(DISTINCT session_id)::int    AS sessions,
@@ -67,19 +74,23 @@ export async function funnelSummary(days = 7) {
              FROM site_events
              WHERE created_at > ${since}
              GROUP BY event`),
+        // Visits have only been counted since this day. Orders from before it
+        // must not be divided by visits that were never recorded.
+        all('SELECT min(created_at) AS first FROM site_events'),
         // razorpay_payment_id, not status: payment is captured before
         // fulfilment runs, and a fulfilment that failed sets status back to
         // 'pending'. Those are real purchases and must not vanish from the
-        // conversion rate because Shopify had a bad minute.
-        all(`SELECT COUNT(*)::int AS orders,
-                    COALESCE(SUM(total_amount), 0)::bigint AS revenue_paise
-             FROM orders
-             WHERE created_at > ${since} AND razorpay_payment_id IS NOT NULL
-               AND is_test = false
+        // conversion rate.
+        all(`SELECT o.total_amount, o.items, o.status, o.created_at, ${day('o.created_at')} AS day,
+                    COALESCE((SELECT SUM(r.refund_amount_paise) FROM returns r
+                               WHERE r.order_id = o.id AND r.status = 'refunded'), 0) AS refunded
+             FROM orders o
+             WHERE o.created_at > ${since} AND o.razorpay_payment_id IS NOT NULL
+               AND o.is_test = false
                -- A free replacement carries the parent's payment id so the
                -- returns lookup can find it. It is not a second sale.
-               AND replacement_for_order_id IS NULL`),
-        all(`SELECT date_trunc('day', created_at)::date AS day,
+               AND o.replacement_for_order_id IS NULL`),
+        all(`SELECT ${day('created_at')} AS day,
                     COUNT(DISTINCT session_id)::int     AS sessions,
                     COUNT(*) FILTER (WHERE event = 'ViewContent')::int      AS view_content,
                     COUNT(*) FILTER (WHERE event = 'AddToCart')::int        AS add_to_cart,
@@ -102,53 +113,89 @@ export async function funnelSummary(days = 7) {
                  OR COUNT(*) FILTER (WHERE event = 'AddToCart') > 0
              ORDER BY views DESC, adds DESC
              LIMIT 25`),
+        all('SELECT v.id, v.shopify_id, p.handle, p.title FROM product_variants v JOIN products p ON p.id = v.product_id'),
     ]);
 
     const by = Object.fromEntries(events.map((r) => [r.event, r]));
     const sessions = Math.max(...events.map((r) => r.sessions), 0);
     const visitors = Math.max(...events.map((r) => r.visitors), 0);
-    const purchases = orders[0]?.orders || 0;
+    const pct = (part, whole) => (whole > 0 ? +((part / whole) * 100).toFixed(2) : 0);
 
-    const pct = (n, d) => (d > 0 ? +((n / d) * 100).toFixed(2) : 0);
+    // A cancelled order gave its money back, so it is not a sale.
+    const kept = orders.filter((o) => o.status !== 'cancelled');
+    const net = (o) => Number(o.total_amount) - Number(o.refunded);
+    const sum = (list, of) => list.reduce((total, o) => total + of(o), 0);
+    const purchases = kept.length;
+    const revenuePaise = sum(kept, net);
+
+    const first = tracking[0]?.first;
+    const tracked = first ? kept.filter((o) => new Date(o.created_at) >= new Date(first)).length : 0;
+
+    const productOf = new Map(sizes.map((v) => [variantKey(v), v]));
+    const sold = new Map();
+    for (const o of kept) {
+        let items = [];
+        try { items = JSON.parse(o.items || '[]'); } catch { /* best effort */ }
+        for (const i of items) {
+            const handle = productOf.get(String(i.variantId))?.handle;
+            if (handle) sold.set(handle, (sold.get(handle) || 0) + (Number(i.quantity) || 1));
+        }
+    }
+    const titles = new Map(sizes.map((v) => [v.handle, v.title]));
+
+    // Every day, the quiet ones too: a chart that leaves them out shows a
+    // steadier shop than there is.
+    const visits = new Map(daily.map((d) => [d.day, d]));
+    const shopDay = (at) => new Date(at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const everyDay = [];
+    for (let back = n - 1; back >= 0; back -= 1) {
+        const key = shopDay(Date.now() - back * 86400000);
+        const placed = kept.filter((o) => o.day === key);
+        if (!placed.length && (!first || key < shopDay(first))) continue;
+        everyDay.push({
+            sessions: 0, view_content: 0, add_to_cart: 0, initiate_checkout: 0,
+            ...visits.get(key), day: key, orders: placed.length, salesRupees: Math.round(sum(placed, net) / 100),
+        });
+    }
 
     return {
-        days: Number(days),
+        days: n,
         sessions,
         visitors,
-        pageView: by.PageView?.events || 0,
-        viewContent: by.ViewContent?.events || 0,
         viewContentSessions: by.ViewContent?.sessions || 0,
-        addToCart: by.AddToCart?.events || 0,
         addToCartSessions: by.AddToCart?.sessions || 0,
-        initiateCheckout: by.InitiateCheckout?.events || 0,
         initiateCheckoutSessions: by.InitiateCheckout?.sessions || 0,
         purchases,
-        // How many Purchase beacons actually fired, as opposed to how many
-        // orders were really placed. The two should match; where they do not,
-        // the shortfall is what Meta was never told about, because the same
-        // track() call feeds both. Worth surfacing because Purchase is the
-        // event campaigns optimise on, and it was the one number this summary
-        // computed and then threw away — so a guest checkout that silently
-        // never reached the confirmation page cost Meta every sale it made
-        // without anything here reading differently.
+        // How many Purchase beacons reached us. The same track() call feeds
+        // Meta, so fewer of these than orders placed means sales the ads
+        // were never told about.
         purchaseEvents: by.Purchase?.events || 0,
-        revenueRupees: Math.round((orders[0]?.revenue_paise || 0) / 100),
+        placed: orders.length,
+        cancelled: orders.length - purchases,
+        // What was kept: cancelled orders left out, refunds taken off.
+        revenueRupees: Math.round(revenuePaise / 100),
+        refundedRupees: Math.round(sum(kept, (o) => Number(o.refunded)) / 100),
+        averageRupees: purchases ? Math.round(sum(kept, (o) => Number(o.total_amount)) / purchases / 100) : 0,
+        // Only when the period asked for reaches back further than the counting.
+        visitsSince: first && Date.now() - new Date(first) < (n - 1) * 86400000 ? shopDay(first) : null,
         // Sessions, not visitors: the usual e-commerce convention, and the one
         // the step-to-step rates below are consistent with.
-        purchaseConversionRate: pct(purchases, sessions),
+        purchaseConversionRate: pct(tracked, sessions),
         stepConversion: {
             sessionToProduct: pct(by.ViewContent?.sessions || 0, sessions),
             productToCart: pct(by.AddToCart?.sessions || 0, by.ViewContent?.sessions || 0),
             cartToCheckout: pct(by.InitiateCheckout?.sessions || 0, by.AddToCart?.sessions || 0),
-            checkoutToPurchase: pct(purchases, by.InitiateCheckout?.sessions || 0),
+            checkoutToPurchase: pct(tracked, by.InitiateCheckout?.sessions || 0),
         },
-        daily,
+        daily: everyDay,
         products: products.map((p) => ({
             handle: p.product_handle,
+            title: titles.get(p.product_handle) || null,
             views: p.views,
             viewSessions: p.view_sessions,
             adds: p.adds,
             addRate: pct(p.adds, p.views),
+            sold: sold.get(p.product_handle) || 0,
         })),
     };
 }

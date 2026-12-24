@@ -14,12 +14,22 @@ import { shopifyImage } from '../utils/shopifyImage';
 const rs = (paise) => (paise == null ? '—' : `RS. ${Math.round(paise / 100).toLocaleString('en-IN')}`);
 
 const date = (iso) =>
-    iso ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—';
+    iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—';
 
 /** Made, not shipped, and still there to ship. */
 const canShip = (o) => o.made && !o.deliveredAt && !o.shopifyOrderMissing && o.fulfillmentStatus !== 'fulfilled';
 
+// Test orders have a tab of their own, so that the rest is only ever customers.
+const FILTERS = [
+    ['ALL', () => true],
+    ['TO SHIP', canShip],
+    ['ON THE WAY', (o) => o.status !== 'cancelled' && !o.deliveredAt && o.fulfillmentStatus === 'fulfilled'],
+    ['DELIVERED', (o) => o.status !== 'cancelled' && Boolean(o.deliveredAt)],
+    ['CANCELLED', (o) => o.status === 'cancelled'],
+];
+
 const AdminOrders = ({ token }) => {
+    const [filter, setFilter] = useState('ALL');
     const [orders, setOrders] = useState(null);
     const [error, setError] = useState('');
     const [busyId, setBusyId] = useState(null);
@@ -174,17 +184,29 @@ const AdminOrders = ({ token }) => {
         }
     };
 
+    const real = (orders || []).filter((o) => !o.isTest);
+    const tabs = [...FILTERS.map(([name, test]) => [name, real.filter(test)]), ['TESTS', (orders || []).filter((o) => o.isTest)]];
+    const shown = tabs.find(([name]) => name === filter)[1];
+
     return (
         <>
+            <div className="dash-range dash-range--tabs">
+                {tabs.map(([name, list]) => (
+                    <button key={name} className={`dash-range-btn${filter === name ? ' is-active' : ''}`} onClick={() => setFilter(name)}>
+                        {name}{list.length ? ` ${list.length}` : ''}
+                    </button>
+                ))}
+            </div>
             {error && <p className="dash-error">{error}</p>}
             {note && <p className="nl-ok" role="status">{note}</p>}
-            {orders && orders.length === 0 && <p className="dash-note">NO ORDERS YET.</p>}
+            {!orders && !error && <p className="dash-note">LOADING…</p>}
+            {orders && shown.length === 0 && <p className="dash-note">{filter === 'ALL' ? 'NO ORDERS YET.' : 'NO ORDERS HERE.'}</p>}
 
-            {orders?.map((o) => (
+            {shown.map((o) => (
                 <article key={o.id} className="ret-card">
                     <header className="ret-head">
                         <span className="ret-order">
-                            #{o.orderNumber || o.id}{o.isTest && ' · TEST'}
+                            #{o.orderNumber || o.id}{o.isTest && ' · TEST'}{o.isReplacement && ' · FREE REPLACEMENT'}
                         </span>
                         <span className="ret-product">
                             {o.items.map((i) => i.title).filter(Boolean).join(', ') || '—'}
@@ -192,6 +214,9 @@ const AdminOrders = ({ token }) => {
                         <span className="ret-status">{getStatusLabel(o)}</span>
                     </header>
 
+                    {o.needsAttention && (
+                        <p className="dash-error">PAID, BUT THE ORDER WAS NOT MADE. IT IS TRIED AGAIN EVERY HOUR FOR THREE DAYS.</p>
+                    )}
                     {o.stockShort && (
                         <p className="dash-error">
                             PAID FOR AFTER IT SOLD OUT: {o.stockShort.toUpperCase()}. SEND IT IF YOU HAVE ONE, OR CANCEL AND REFUND.
@@ -272,10 +297,10 @@ const AdminOrders = ({ token }) => {
                         <div><dt>PLACED</dt><dd>{date(o.createdAt)}</dd></div>
                         {o.inShopify && <div><dt>SHOPIFY</dt><dd>{o.shopifyOrderMissing ? 'DELETED THERE' : (o.fulfillmentStatus || 'unfulfilled')}</dd></div>}
                         {o.trackingCompany && <div><dt>CARRIER</dt><dd>{o.trackingCompany}</dd></div>}
-                        {o.trackingNumber && <div><dt>AWB</dt><dd>{o.trackingNumber}</dd></div>}
+                        {o.trackingNumber && <div><dt>TRACKING NUMBER</dt><dd>{o.trackingNumber}</dd></div>}
                         {o.trackingUrl && <div><dt>TRACKING LINK</dt><dd><a href={o.trackingUrl} target="_blank" rel="noreferrer">OPEN</a></dd></div>}
-                        <div><dt>SHIPPED EMAIL</dt><dd>{date(o.shippedEmailAt)}</dd></div>
-                        <div><dt>DELIVERED</dt><dd>{date(o.deliveredAt)}</dd></div>
+                        {o.shippedEmailAt && <div><dt>SHIPPING EMAIL SENT</dt><dd>{date(o.shippedEmailAt)}</dd></div>}
+                        {o.deliveredAt && <div><dt>DELIVERED</dt><dd>{date(o.deliveredAt)}</dd></div>}
                     </dl>
 
                     <div className="ret-actions">
@@ -327,7 +352,7 @@ const AdminOrders = ({ token }) => {
                             onClick={() => toggleTest(o)}
                             title="Excluded from revenue and conversion"
                         >
-                            {o.isTest ? 'NOT A TEST' : 'MARK AS TEST'}
+                            {o.isTest ? 'THIS IS A REAL ORDER' : 'MARK AS TEST'}
                         </button>
                         {o.shopifyOrderMissing && (
                             <span className="dash-note">SHOPIFY ORDER DELETED</span>

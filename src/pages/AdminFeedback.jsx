@@ -87,7 +87,7 @@ const AdminFeedback = ({ token }) => {
             )}
 
             {error && <p className="dash-error">{error}</p>}
-            {data && data.feedback.length === 0 && <p className="dash-note">NOTHING HERE.</p>}
+            {data && data.feedback.length === 0 && <p className="dash-note">{filter === 'all' ? 'NO RATINGS YET. CUSTOMERS ARE ASKED FOR ONE IN THE DELIVERY EMAIL.' : 'NOTHING HERE.'}</p>}
 
             {data?.feedback.map((f) => (
                 <article key={f.orderId} className="ret-card">

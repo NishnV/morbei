@@ -32,7 +32,7 @@ const TABS = [
     ['requested', 'NEW'],
     ['approved', 'APPROVED'],
     ['in_transit', 'COMING BACK'],
-    ['received', 'ON THE SHELF'],
+    ['received', 'RECEIVED'],
     ['refunded', 'REFUNDED'],
     ['exchanged', 'EXCHANGED'],
     ['rejected', 'REJECTED'],
@@ -40,6 +40,7 @@ const TABS = [
     ['', 'ALL'],
 ];
 
+const date = (iso) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
 const rs = (paise) => (paise == null ? '—' : `RS. ${Math.round(paise / 100).toLocaleString('en-IN')}`);
 
 const AdminReturns = ({ token }) => {
@@ -120,14 +121,15 @@ const AdminReturns = ({ token }) => {
             </div>
 
             {error && <p className="dash-error">{error}</p>}
-            {data && data.returns.length === 0 && <p className="dash-note">NOTHING HERE.</p>}
+            {!data && !error && <p className="dash-note">LOADING…</p>}
+            {data && data.returns.length === 0 && <p className="dash-note">{status === 'requested' ? 'NO NEW REQUESTS.' : 'NOTHING HERE.'}</p>}
 
             {data?.returns.map((r) => (
                 <article key={r.id} className="ret-card">
                     <header className="ret-head">
-                        <span className="ret-order">#{r.orderNumber}</span>
+                        <span className="ret-order">#{r.orderNumber}{r.isTest && ' · TEST'}</span>
                         <span className="ret-product">{r.product}</span>
-                        <span className={`ret-status ret-status--${r.status}`}>{r.status.toUpperCase()}</span>
+                        <span className={`ret-status ret-status--${r.status}`}>{(TABS.find(([key]) => key === r.status)?.[1] || r.status).toUpperCase()}</span>
                     </header>
 
                     <dl className="ret-meta">
@@ -161,7 +163,7 @@ const AdminReturns = ({ token }) => {
                             as the fallback when the wanted size has sold out, and
                             the secondary REFUND button carries the amount at the
                             one moment that option is real: the parcel is back. */}
-                        {r.resolution === 'refund' && (
+                        {r.resolution === 'refund' && r.status !== 'refunded' && (
                             <div>
                                 <dt>REFUNDABLE</dt>
                                 <dd>
@@ -178,7 +180,7 @@ const AdminReturns = ({ token }) => {
                             </div>
                         )}
                         <div><dt>FROM</dt><dd>{r.fullName} · {r.email} · {r.phone}</dd></div>
-                        <div><dt>RAISED</dt><dd>{new Date(r.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</dd></div>
+                        <div><dt>RAISED</dt><dd>{date(r.createdAt)}</dd></div>
                         {(r.returnCarrier || r.returnAwb) && (
                             <div><dt>COMING BACK</dt><dd>{[r.returnCarrier, r.returnAwb].filter(Boolean).join(' · ')}</dd></div>
                         )}
@@ -192,7 +194,7 @@ const AdminReturns = ({ token }) => {
                             <div><dt>BACK IN STOCK</dt><dd>{r.restockedAt ? 'YES' : 'NO'}</dd></div>
                         )}
                         {r.receivedAt && (
-                            <div><dt>RECEIVED</dt><dd>{new Date(r.receivedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</dd></div>
+                            <div><dt>RECEIVED</dt><dd>{date(r.receivedAt)}</dd></div>
                         )}
                     </dl>
 

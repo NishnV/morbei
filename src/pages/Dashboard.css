@@ -1,5 +1,5 @@
-/* Funnel dashboard. Internal tool, so it borrows the site's palette and type
-   but none of its restraint — numbers want to be legible, not elegant. */
+/* The dashboard. It borrows the site's palette and type but none of its
+   restraint — numbers want to be legible, not elegant. */
 .dash-page {
     background: #000;
     color: #fff;
@@ -17,6 +17,30 @@
     margin-bottom: 2.5rem;
 }
 
+.dash-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.75rem;
+    padding-bottom: 0.9rem;
+    margin-bottom: 2.25rem;
+    border-bottom: 0.5px solid rgba(255, 255, 255, 0.25);
+}
+.dash-tabs-tools { display: flex; flex-wrap: wrap; gap: 0.25rem 1.75rem; margin-left: auto; }
+.dash-tab {
+    background: none;
+    border: 0;
+    border-bottom: 1px solid transparent;
+    padding: 6px 0;
+    color: rgba(255, 255, 255, 0.65);
+    font-family: inherit;
+    font-size: 12px;
+    letter-spacing: 1px;
+    transition: none;
+    cursor: pointer;
+}
+.dash-tab:hover { color: #fff; }
+.dash-tab.is-active { color: #fff; border-bottom-color: #fff; }
+
 .dash-title {
     font-family: 'Castoro Titling', serif;
     font-size: 16px;
@@ -31,7 +55,7 @@
     background: none;
     border: 0.5px solid rgba(255, 255, 255, 0.3);
     color: rgba(255, 255, 255, 0.6);
-    font-size: 10px;
+    font-size: 12px;
     letter-spacing: 1px;
     padding: 6px 12px;
     cursor: pointer;
@@ -42,30 +66,46 @@
 /* ---- Headline numbers ---- */
 .dash-headline {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 1.75rem 1rem;
     padding: 1.75rem 0;
     border-top: 0.5px solid rgba(255, 255, 255, 0.25);
     border-bottom: 0.5px solid rgba(255, 255, 255, 0.25);
-    margin-bottom: 2.5rem;
+    margin: 0 0 2.5rem;
 }
 
 .dash-stat { display: flex; flex-direction: column; gap: 0.6rem; }
 
 .dash-stat-value {
     font-family: 'Castoro Titling', serif;
-    font-size: clamp(20px, 5vw, 30px);
+    font-size: clamp(20px, 2.2vw, 28px);
     line-height: 1;
+    margin: 0;
+    white-space: nowrap;
 }
 
 .dash-stat-label {
-    font-size: 9px;
+    font-size: 11px;
     letter-spacing: 1px;
     line-height: 14px;
-    color: rgba(255, 255, 255, 0.5);
+    color: rgba(255, 255, 255, 0.65);
 }
 
-/* ---- Funnel table ---- */
+.dash-stat-note { margin: 0; font-size: 11px; letter-spacing: 0.6px; line-height: 16px; color: rgba(255, 255, 255, 0.65); }
+
+/* ---- Visits by day ---- */
+.dash-chart-read { font-size: 12px; letter-spacing: 0.6px; margin: 0 0 0.75rem; min-height: 18px; color: rgba(255, 255, 255, 0.8); }
+.dash-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #d8c08a; flex: none; }
+.dash-chart { display: flex; align-items: stretch; gap: 2px; height: 170px; border-bottom: 0.5px solid rgba(255, 255, 255, 0.3); }
+.dash-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 5px; }
+.dash-col-bar { width: 100%; max-width: 28px; min-height: 1px; border-radius: 3px 3px 0 0; background: rgba(255, 255, 255, 0.55); }
+.dash-col.is-active .dash-col-bar { background: #fff; }
+.dash-chart-ends { display: flex; justify-content: space-between; padding-top: 0.5rem; font-size: 11px; letter-spacing: 0.6px; color: rgba(255, 255, 255, 0.65); }
+.dash-details { margin-top: 1.25rem; }
+.dash-details summary { font-size: 11px; letter-spacing: 1px; color: rgba(255, 255, 255, 0.65); cursor: pointer; }
+.dash-details .dash-table { margin-top: 0.5rem; }
+
+/* ---- Tables ---- */
 .dash-table {
     width: 100%;
     border-collapse: collapse;
@@ -75,15 +115,15 @@
 .dash-table td, .dash-table th {
     padding: 14px 10px 14px 0;
     border-bottom: 0.5px solid rgba(255, 255, 255, 0.12);
-    font-size: 11px;
+    font-size: 13px;
     letter-spacing: 0.8px;
     text-align: left;
     vertical-align: middle;
 }
 
 .dash-table th {
-    font-size: 9px;
-    color: rgba(255, 255, 255, 0.45);
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.65);
     font-weight: 300;
 }
 
@@ -97,7 +137,7 @@
 
 .dash-rate { white-space: nowrap; }
 .dash-rate-value { color: #fff; }
-.dash-rate-note { color: rgba(255, 255, 255, 0.4); font-size: 10px; }
+.dash-rate-note { color: rgba(255, 255, 255, 0.65); font-size: 12px; }
 
 /* The bar is the point of the table — a column of numbers hides where the
    drop happens, a column of widths does not. */
@@ -111,16 +151,16 @@
 }
 
 .dash-note {
-    font-size: 10px;
+    font-size: 12px;
     line-height: 18px;
     letter-spacing: 0.6px;
-    color: rgba(255, 255, 255, 0.45);
-    max-width: 60ch;
+    color: rgba(255, 255, 255, 0.65);
+    max-width: 80ch;
     margin: 0 0 2.5rem;
 }
 
 .dash-error {
-    font-size: 11px;
+    font-size: 13px;
     letter-spacing: 0.8px;
     color: #e88;
     margin-top: 1rem;
@@ -140,38 +180,38 @@
     border-bottom: 0.5px solid rgba(255, 255, 255, 0.4);
     color: #fff;
     font-family: inherit;
-    font-size: 12px;
+    font-size: 14px;
     letter-spacing: 1px;
     padding: 10px 0;
     outline: none;
 }
 
-.dash-btn, .dash-signout {
+.dash-btn {
     background: #fff;
     color: #000;
     border: none;
     font-family: inherit;
-    font-size: 10px;
+    font-size: 12px;
     letter-spacing: 2px;
     padding: 12px 0;
     cursor: pointer;
 }
 
-.dash-signout {
-    background: none;
-    color: rgba(255, 255, 255, 0.4);
-    padding: 0;
-    text-align: left;
-}
-
 @media (--phone) {
-    .dash-headline { grid-template-columns: 1fr; gap: 1.75rem; }
+    .dash-headline { grid-template-columns: 1fr 1fr; }
     .dash-bar-cell { display: none; }
+    .dash-step--long { white-space: normal; }
+    .dash-rate, .dash-rate-note { white-space: normal; }
+    .dash-tabs { gap: 0.25rem 1.25rem; }
+    .dash-tabs-tools { margin-left: 0; gap: 0.25rem 1.25rem; }
+    .dash-head { flex-direction: column; }
+    .dash-chart { gap: 1px; }
+    .dash-dot { width: 6px; height: 6px; }
 }
 
 .dash-subtitle {
     font-family: 'Castoro Titling', serif;
-    font-size: 12px;
+    font-size: 14px;
     letter-spacing: 1.2px;
     font-weight: 400;
     margin: 2.5rem 0 1rem;
@@ -201,18 +241,18 @@
 }
 
 .ret-product {
-    font-size: 11px;
+    font-size: 13px;
     letter-spacing: 1px;
     text-transform: uppercase;
     flex: 1;
 }
 
 .ret-status {
-    font-size: 9px;
+    font-size: 11px;
     letter-spacing: 1.2px;
     border: 0.5px solid currentColor;
     padding: 3px 9px;
-    color: rgba(255, 255, 255, 0.5);
+    color: rgba(255, 255, 255, 0.65);
 }
 
 /* The queue is read by scanning, so state carries a colour rather than
@@ -233,26 +273,26 @@
 .ret-meta div { display: flex; flex-direction: column; gap: 0.3rem; }
 
 .ret-meta dt {
-    font-size: 8px;
+    font-size: 10px;
     letter-spacing: 1.2px;
-    color: rgba(255, 255, 255, 0.4);
+    color: rgba(255, 255, 255, 0.65);
 }
 
 .ret-meta dd {
     margin: 0;
-    font-size: 10px;
+    font-size: 12px;
     letter-spacing: 0.8px;
     line-height: 16px;
 }
 
 .ret-text {
-    font-size: 10px;
+    font-size: 12px;
     line-height: 19px;
     letter-spacing: 0.6px;
     margin: 0 0 1rem;
 }
 
-.ret-text--dim { color: rgba(255, 255, 255, 0.45); }
+.ret-text--dim { color: rgba(255, 255, 255, 0.65); }
 
 .ret-media {
     display: flex;
@@ -262,7 +302,7 @@
 }
 
 .ret-media a {
-    font-size: 9px;
+    font-size: 11px;
     letter-spacing: 1px;
     border: 0.5px solid rgba(255, 255, 255, 0.35);
     padding: 7px 14px;
@@ -287,7 +327,7 @@
     border-bottom: 0.5px solid rgba(255, 255, 255, 0.3);
     color: #fff;
     font-family: inherit;
-    font-size: 10px;
+    font-size: 12px;
     letter-spacing: 1px;
     padding: 7px 0;
     outline: none;
@@ -298,7 +338,7 @@
     color: #000;
     border: none;
     font-family: inherit;
-    font-size: 9px;
+    font-size: 11px;
     letter-spacing: 1.5px;
     padding: 10px 18px;
     cursor: pointer;
@@ -345,7 +385,7 @@
 }
 
 .ord-item-text strong {
-    font-size: 10px;
+    font-size: 12px;
     letter-spacing: 0.8px;
     font-weight: 400;
     text-transform: uppercase;
@@ -353,9 +393,9 @@
 
 .ord-item-text em {
     font-style: normal;
-    font-size: 8px;
+    font-size: 10px;
     letter-spacing: 1.2px;
-    color: rgba(255, 255, 255, 0.4);
+    color: rgba(255, 255, 255, 0.65);
     text-transform: uppercase;
 }
 
@@ -383,7 +423,7 @@
     border: 0.5px solid rgba(255, 255, 255, 0.3);
     color: rgba(255, 255, 255, 0.65);
     font-family: inherit;
-    font-size: 8px;
+    font-size: 10px;
     letter-spacing: 1.2px;
     padding: 3px 8px;
     cursor: pointer;
@@ -404,28 +444,22 @@
 /* No text-transform: these carry an email address, and an address shouted in
    capitals reads as a different string from the one the customer typed. */
 .ord-email-note {
-    font-size: 8px;
+    font-size: 10px;
     letter-spacing: 1.2px;
     font-style: normal;
-    color: rgba(255, 255, 255, 0.4);
+    color: rgba(255, 255, 255, 0.65);
 }
 
 /* Not a subtle hint. Pressing FULFIL & NOTIFY against a dead domain records
    the customer as told while telling them nothing. */
 .ord-email-bad {
-    font-size: 8px;
+    font-size: 10px;
     letter-spacing: 1.2px;
     font-style: normal;
     color: #ff6b6b;
     border: 0.5px solid rgba(255, 107, 107, 0.5);
     padding: 3px 8px;
 }
-
-/* Sales the ad algorithm was never told about. Red because the instinct on
-   seeing a low conversion number is to blame the ads, and this row is the
-   one that says the number itself is wrong. */
-.dash-row--warn .dash-count,
-.dash-row--warn .dash-rate-note { color: #ff6b6b; }
 
 /* Newsletter composer. The form on the left, the server's own render of
    the email on the right, so what is previewed is what is sent. */
@@ -446,18 +480,18 @@
 .nl-fieldset .dash-subtitle:first-child { margin-top: 0; }
 
 .nl-field { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 1.1rem; }
-.nl-label { font-size: 9px; letter-spacing: 1.2px; color: rgba(255, 255, 255, 0.55); }
-.nl-hint { font-size: 9px; letter-spacing: 0.6px; line-height: 1.5; color: rgba(255, 255, 255, 0.4); }
-.nl-ok { font-size: 9px; letter-spacing: 0.8px; line-height: 1.6; color: #88c888; margin: 0 0 1.1rem; }
-.nl-field .ret-note { width: 100%; min-width: 0; text-transform: none; font-size: 11px; }
+.nl-label { font-size: 11px; letter-spacing: 1.2px; color: rgba(255, 255, 255, 0.65); }
+.nl-hint { font-size: 11px; letter-spacing: 0.6px; line-height: 1.5; color: rgba(255, 255, 255, 0.65); }
+.nl-ok { font-size: 11px; letter-spacing: 0.8px; line-height: 1.6; color: #88c888; margin: 0 0 1.1rem; }
+.nl-field .ret-note { width: 100%; min-width: 0; text-transform: none; font-size: 13px; }
 .nl-textarea { resize: vertical; line-height: 1.6; border: 0.5px solid rgba(255, 255, 255, 0.3) !important; padding: 8px !important; }
 
 .nl-chosen { list-style: none; padding: 0; margin: 0 0 1rem; display: flex; flex-direction: column; gap: 0.6rem; }
 .nl-chosen-item { display: flex; align-items: center; gap: 0.75rem; }
 .nl-chosen-item img, .nl-noimg { width: 36px; height: 45px; object-fit: cover; flex: none; background: #1a1a1a; display: block; }
-.nl-chosen-title { flex: 1; font-size: 10px; letter-spacing: 0.8px; text-transform: uppercase; min-width: 0; }
+.nl-chosen-title { flex: 1; font-size: 12px; letter-spacing: 0.8px; text-transform: uppercase; min-width: 0; }
 .nl-chosen-actions { display: flex; gap: 0.3rem; flex-wrap: wrap; justify-content: flex-end; }
-.nl-chosen-actions .dash-range-btn { padding: 4px 7px; font-size: 9px; }
+.nl-chosen-actions .dash-range-btn { padding: 4px 7px; font-size: 11px; }
 .nl-chosen-actions .dash-range-btn:disabled { opacity: 0.3; cursor: default; }
 
 .nl-search { width: 100%; margin-bottom: 0.75rem; text-transform: none; }
@@ -483,9 +517,9 @@
 }
 .nl-result:hover { border-color: rgba(255, 255, 255, 0.6); }
 .nl-result img, .nl-result .nl-noimg { width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: cover; }
-.nl-result-title { font-size: 9px; letter-spacing: 0.6px; padding: 0 6px; text-transform: uppercase; }
-.nl-result-price { font-size: 8px; letter-spacing: 0.6px; padding: 0 6px; color: rgba(255, 255, 255, 0.6); }
-.nl-result-price s { color: rgba(255, 255, 255, 0.35); }
+.nl-result-title { font-size: 11px; letter-spacing: 0.6px; padding: 0 6px; text-transform: uppercase; }
+.nl-result-price { font-size: 10px; letter-spacing: 0.6px; padding: 0 6px; color: rgba(255, 255, 255, 0.6); }
+.nl-result-price s { color: rgba(255, 255, 255, 0.65); }
 
 .nl-issues { margin: 1.5rem 0; }
 .nl-issues p { margin: 0 0 0.4rem; }
@@ -493,7 +527,7 @@
 .nl-step { padding-top: 1.5rem; margin-top: 1.5rem; border-top: 0.5px solid rgba(255, 255, 255, 0.12); }
 .nl-step .ret-btn { margin-bottom: 0.75rem; }
 .nl-confirm .ret-note { width: 100%; margin-bottom: 0.5rem; }
-.nl-delete { display: block; margin-top: 1.5rem; font-size: 9px; letter-spacing: 1px; }
+.nl-delete { display: block; margin-top: 1.5rem; padding: 0; background: none; border: 0; color: rgba(255, 255, 255, 0.65); font-family: inherit; font-size: 11px; letter-spacing: 1px; cursor: pointer; }
 
 .nl-progress { height: 2px; background: rgba(255, 255, 255, 0.12); margin-bottom: 1.25rem; }
 .nl-progress span { display: block; height: 100%; background: #fff; transition: width 0.4s; }
@@ -519,11 +553,11 @@
 .disc-form .ret-btn { justify-self: start; align-self: center; }
 .disc-select { color-scheme: dark; cursor: pointer; border-radius: 0; }
 .disc-select option { background: #111; color: #fff; }
-.disc-checks { display: flex; flex-direction: column; gap: 0.6rem; font-size: 10px; letter-spacing: 1px; padding-top: 0.9rem; }
+.disc-checks { display: flex; flex-direction: column; gap: 0.6rem; font-size: 12px; letter-spacing: 1px; padding-top: 0.9rem; }
 .disc-checks label { display: flex; align-items: center; gap: 0.6rem; cursor: pointer; }
 
 /* ── Email tester ── */
-.em-subject { text-transform: none; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.em-subject { text-transform: none; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .em-result { margin-top: 1rem; }
 
 /* ── Products ── */

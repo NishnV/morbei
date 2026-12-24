@@ -448,9 +448,9 @@ const AdminProducts = ({ token }) => {
 
     return (
         <>
-            <p className="dash-note prod-warning">
+            <p className={`dash-note${own ? '' : ' prod-warning'}`}>
                 {own
-                    ? 'LIVE. Customers see the products on this page. Change everything here: stock, prices, photos, new products and new sizes. Do not change them in Shopify.'
+                    ? 'What customers see in the shop. Stock, prices, photos, new products and new sizes are all changed here, not in Shopify.'
                     : data?.serving
                     ? 'LIVE. Customers see the products on this page. Change names, photos and text here. Change prices and stock in Shopify: they are copied here every few minutes. New products and new sizes still have to be added in Shopify: checkout cannot sell them otherwise yet.'
                     : 'NOT LIVE YET. Customers still see the products in Shopify, so keep changing prices, stock and photos there. Changes made here are saved, but nobody sees them until the shop is switched over.'}
@@ -480,7 +480,7 @@ const AdminProducts = ({ token }) => {
                         <p className="nl-ok" role="status">
                             {photos.making ? 'PREPARING' : 'NOT READY YET:'} THE SIZES OF {many(photos.sizing, 'PHOTO')}. Customers get Shopify&apos;s copy of a photo until ours is ready.
                         </p>
-                    ) : <p className="nl-ok">EVERY PHOTO IS IN OUR OWN STORAGE, READY IN EVERY SIZE.</p>)}
+                    ) : null)}
 
                     <h2 className="dash-subtitle">{many(data.products.length, 'PRODUCT')}</h2>
                     {data.products.map((p) => {

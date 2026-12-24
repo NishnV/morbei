@@ -64,6 +64,7 @@ const ROUTE_TITLES = [
   [/^\/product\//, 'MORBEI'],
   [/^\/about/, 'ABOUT | MORBEI'],
   [/^\/cart/, 'CART | MORBEI'],
+  [/^\/dashboard/, 'DASHBOARD | MORBEI'],
   [/^\/checkout/, 'CHECKOUT | MORBEI'],
   [/^\/profile/, 'ACCOUNT | MORBEI'],
   [/^\/wishlist/, 'WISHLIST | MORBEI'],
@@ -265,11 +266,11 @@ const AppContent = () => {
         </Routes>
         </Suspense>
       </main>
-      {location.pathname !== '/profile' && location.pathname !== '/' && location.pathname !== '/about' && location.pathname !== '/checkout' && location.pathname !== '/cart' && location.pathname !== '/wishlist' && <Footer />}
+      {!location.pathname.startsWith('/dashboard') && location.pathname !== '/profile' && location.pathname !== '/' && location.pathname !== '/about' && location.pathname !== '/checkout' && location.pathname !== '/cart' && location.pathname !== '/wishlist' && <Footer />}
       {/* Outside the route switch and the footer's exclusions: the question
           has to be asked wherever a visitor lands, including the pages that
           hide the footer. It renders nothing once answered. */}
-      <ConsentBanner />
+      {!location.pathname.startsWith('/dashboard') && <ConsentBanner />}
       </div>
     </>
   );

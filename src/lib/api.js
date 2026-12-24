@@ -311,7 +311,7 @@ async function adminFetch(path, token, options = {}) {
         ...options,
         headers: { 'Content-Type': 'application/json', 'x-dashboard-token': token },
     });
-    if (res.status === 401) throw new Error('That token was not accepted.');
+    if (res.status === 401) throw Object.assign(new Error('That password was not accepted.'), { status: 401 });
     if (res.status === 503) throw new Error('ADMIN_DASHBOARD_TOKEN is not set on the server.');
     const data = await res.json().catch(() => null);
     if (!res.ok) {

@@ -1426,3 +1426,7 @@ heart, circle - done
 polygon - equilateral - centered - slider-arrow
 size weight reduction - .size-btn
 */
+
+/* The dashboard keeps the logo and nothing else. */
+.navbar--bare .nav-right { visibility: hidden; }
+.navbar--bare .mobile-menu-btn { display: none; }
