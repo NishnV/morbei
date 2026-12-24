@@ -38,6 +38,8 @@
     transition: none;
     cursor: pointer;
 }
+/* The site underlines every button under the pointer; not here. */
+.dash-page button { text-decoration: none !important; }
 .dash-tab:hover { color: #fff; }
 .dash-tab.is-active { color: #fff; border-bottom-color: #fff; }
 

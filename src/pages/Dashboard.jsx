@@ -108,7 +108,6 @@ const Overview = ({ data }) => {
         ['Started checkout', data.initiateCheckoutSessions, data.stepConversion.cartToCheckout, 'of those who added'],
         ['Ordered', data.purchases, data.stepConversion.checkoutToPurchase, 'of those who started'],
     ];
-    const unreported = (data.placed ?? 0) - data.purchaseEvents;
     const mostViews = Math.max(...(data.products || []).map((p) => p.views), 1);
 
     return (
@@ -166,13 +165,6 @@ const Overview = ({ data }) => {
                     </table>
                 </>
             )}
-
-            <p className="dash-note">
-                Sales are what customers paid, less refunds. Test orders and cancelled orders are left out.
-                {data.visitsSince && ` Visits have been counted since ${dayLabel(data.visitsSince)}.`}
-                {' '}Some browsers block counting, so real visits are a little higher.
-                {unreported > 0 && ` ${many(unreported, 'ORDER')} did not reach Meta, so sales in its ads report read low.`}
-            </p>
         </>
     );
 };

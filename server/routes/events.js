@@ -166,18 +166,11 @@ export async function funnelSummary(days = 7) {
         addToCartSessions: by.AddToCart?.sessions || 0,
         initiateCheckoutSessions: by.InitiateCheckout?.sessions || 0,
         purchases,
-        // How many Purchase beacons reached us. The same track() call feeds
-        // Meta, so fewer of these than orders placed means sales the ads
-        // were never told about.
-        purchaseEvents: by.Purchase?.events || 0,
-        placed: orders.length,
         cancelled: orders.length - purchases,
         // What was kept: cancelled orders left out, refunds taken off.
         revenueRupees: Math.round(revenuePaise / 100),
         refundedRupees: Math.round(sum(kept, (o) => Number(o.refunded)) / 100),
         averageRupees: purchases ? Math.round(sum(kept, (o) => Number(o.total_amount)) / purchases / 100) : 0,
-        // Only when the period asked for reaches back further than the counting.
-        visitsSince: first && Date.now() - new Date(first) < (n - 1) * 86400000 ? shopDay(first) : null,
         // Sessions, not visitors: the usual e-commerce convention, and the one
         // the step-to-step rates below are consistent with.
         purchaseConversionRate: pct(tracked, sessions),
