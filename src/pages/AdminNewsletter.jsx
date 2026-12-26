@@ -88,6 +88,17 @@ const orderOf = (c) => c.order || [...Object.keys(BOXES), ...(c.texts || []).map
 const clamp = (v, [min, max]) => Math.min(max, Math.max(min, Math.round(v)));
 
 /**
+ * Undo and redo. A step is taken once nothing has changed for a moment, so a
+ * word typed, or a box dragged, is one step and not one for every letter.
+ */
+const STEP_MS = 500;
+const MAX_STEPS = 100;
+const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+const settled = (h, content) => (same(h.now, content) ? h
+    : { past: [...h.past, h.now].slice(-MAX_STEPS), now: content, future: [] });
+const isUndoKey = (e) => (e.metaKey || e.ctrlKey) && !e.altKey && ['z', 'y'].includes(e.key.toLowerCase());
+
+/**
  * The content with one box moved a little. The box below gives up or takes the
  * same space, so everything else stays where it is until there is none left.
  */
@@ -246,6 +257,7 @@ const UploadButton = ({ label, busy, onFile, className = 'ret-btn ret-btn--ghost
 const Editor = ({ token, id, onClose }) => {
     const [campaign, setCampaign] = useState(null);
     const [content, setContent] = useState(null);
+    const [history, setHistory] = useState({ past: [], now: null, future: [] });
     const [preview, setPreview] = useState(null);
     const [saveState, setSaveState] = useState('saved');
     const [error, setError] = useState('');
@@ -285,6 +297,7 @@ const Editor = ({ token, id, onClose }) => {
                 if (!alive) return;
                 setCampaign(r.campaign);
                 setContent(r.campaign.content);
+                setHistory({ past: [], now: r.campaign.content, future: [] });
                 savedJson.current = JSON.stringify(r.campaign.content);
             })
             .catch((err) => { if (alive) setError(err.message); });
@@ -327,10 +340,40 @@ const Editor = ({ token, id, onClose }) => {
                 } catch (err) {
                     if (alive) { setSaveState('error'); setError(err.message); }
                 }
-            }
+            } else if (editable) setSaveState('saved'); // changed and changed back
         }, 700);
         return () => { alive = false; clearTimeout(t); };
     }, [content, token, id, editable]);
+
+    // Every change, wherever it came from, becomes a step here.
+    useEffect(() => {
+        if (!content || dragging) return undefined;
+        const t = setTimeout(() => setHistory((h) => settled(h, content)), STEP_MS);
+        return () => clearTimeout(t);
+    }, [content, dragging]);
+
+    const canUndo = history.past.length > 0 || !same(history.now, content);
+    const canRedo = history.future.length > 0 && same(history.now, content);
+    const step = (back) => {
+        if (!editable || dragging || !(back ? canUndo : canRedo)) return;
+        const { past, now, future } = settled(history, content);
+        const next = back
+            ? { past: past.slice(0, -1), now: past[past.length - 1], future: [now, ...future] }
+            : { past: [...past, now], now: future[0], future: future.slice(1) };
+        setHistory(next);
+        setContent(next.now);
+        setSaveState('unsaved');
+    };
+    useEffect(() => {
+        const onKey = (e) => {
+            // The product search and the test address are not part of the newsletter.
+            if (!isUndoKey(e) || e.target.closest?.('input, textarea')?.matches('.nl-search, :not(.nl-fieldset *)')) return;
+            e.preventDefault();
+            step(e.key.toLowerCase() === 'z' && !e.shiftKey);
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    });
 
     // While it sends, follow the progress.
     useEffect(() => {
@@ -421,6 +464,11 @@ const Editor = ({ token, id, onClose }) => {
         doc.head.append(style);
         doc.addEventListener('click', (e) => e.preventDefault());
         doc.addEventListener('dragstart', (e) => e.preventDefault());
+        doc.addEventListener('keydown', (e) => {
+            if (!isUndoKey(e)) return;
+            e.preventDefault();
+            window.dispatchEvent(new KeyboardEvent('keydown', e));
+        });
         // What this preview shows, so that a second drag before it is redrawn starts from there.
         let shown = content;
         doc.querySelectorAll('[data-box]').forEach((el) => {
@@ -657,8 +705,14 @@ const Editor = ({ token, id, onClose }) => {
 
     return (
         <>
-            <div className="nl-bar">
+            <div className="nl-bar nl-bar--editor">
                 <button className="dash-range-btn" onClick={onClose}>← ALL NEWSLETTERS</button>
+                {editable && (
+                    <div className="dash-range">
+                        <button type="button" className="dash-range-btn" disabled={!canUndo} onClick={() => step(true)} title="Undo (Ctrl or ⌘ + Z)">UNDO</button>
+                        <button type="button" className="dash-range-btn" disabled={!canRedo} onClick={() => step(false)} title="Redo (Ctrl or ⌘ + Shift + Z)">REDO</button>
+                    </div>
+                )}
                 <span className={`ret-status ret-status--${STATUS_TONE[campaign.status]}`}>{STATUS_LABEL[campaign.status]}</span>
                 {editable && <span className="nl-hint">{{ saved: 'SAVED', saving: 'SAVING…', unsaved: 'EDITING…', error: 'NOT SAVED' }[saveState]}</span>}
             </div>
