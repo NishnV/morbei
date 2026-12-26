@@ -150,6 +150,20 @@ const CampaignList = ({ token, onOpen }) => {
         }
     };
 
+    const remove = async (c) => {
+        if (!window.confirm(`Delete the draft "${c.content.subject || 'UNTITLED'}"? It has not been sent to anyone. This cannot be undone.`)) return;
+        setBusy(true);
+        setError('');
+        try {
+            await api.remove(token, c.id);
+            setCampaigns((list) => list.filter((x) => x.id !== c.id));
+        } catch (err) {
+            setError(err.message);
+        } finally {
+            setBusy(false);
+        }
+    };
+
     return (
         <>
             <h2 className="dash-subtitle">START A NEWSLETTER</h2>
@@ -178,6 +192,7 @@ const CampaignList = ({ token, onOpen }) => {
                     <div className="ret-actions">
                         <button className="ret-btn" onClick={() => onOpen(c.id)}>{c.status === 'draft' ? 'EDIT' : 'OPEN'}</button>
                         <button className="ret-btn ret-btn--ghost" disabled={busy} onClick={() => create({ from: c.id })}>DUPLICATE</button>
+                        {c.status === 'draft' && <button className="ret-btn ret-btn--ghost" disabled={busy} onClick={() => remove(c)}>DELETE</button>}
                     </div>
                 </article>
             ))}
@@ -572,12 +587,13 @@ const Editor = ({ token, id, onClose }) => {
         patch({ background: url, ...look });
     };
     const chosen = backgrounds.find((b) => b.url === content.background);
-    const removeBackground = async () => {
-        if (!window.confirm('Remove this background from the list? Newsletters that already use it keep it.')) return;
+    const removeBackground = async ({ id: background, url }) => {
+        const used = content.background === url;
+        if (!window.confirm(`Delete this background?${used ? ' This newsletter goes back to black.' : ''} Other newsletters that already use it keep it.`)) return;
         try {
-            await api.removeBackground(token, chosen.id);
-            setBackgrounds((list) => list.filter((b) => b.id !== chosen.id));
-            patch({ background: '' });
+            if (background !== 'own') await api.removeBackground(token, background);
+            setBackgrounds((list) => list.filter((b) => b.id !== background));
+            if (used) patch({ background: '' });
         } catch (err) {
             setError(err.message);
         }
@@ -633,16 +649,6 @@ const Editor = ({ token, id, onClose }) => {
             await api.stop(token, id);
             const r = await api.get(token, id);
             setCampaign(r.campaign);
-        } catch (err) {
-            setError(err.message);
-        }
-    };
-
-    const remove = async () => {
-        if (!window.confirm('Delete this draft? It has not been sent to anyone.')) return;
-        try {
-            await api.remove(token, id);
-            onClose();
         } catch (err) {
             setError(err.message);
         }
@@ -777,10 +783,13 @@ const Editor = ({ token, id, onClose }) => {
                                 onClick={() => patch({ background: '' })}>BLACK</button>
                             {/* One that was taken off the list still belongs to this newsletter. */}
                             {[...(content.background && !chosen ? [{ id: 'own', url: content.background }] : []), ...backgrounds].map((b) => (
-                                <button type="button" key={b.id} className={`nl-ground${content.background === b.url ? ' is-active' : ''}`}
-                                    aria-pressed={content.background === b.url} aria-label="Use this background"
-                                    style={{ backgroundImage: `url('${thumb(b.url, 200)}')` }}
-                                    onClick={() => pickBackground(b.url).catch(() => setError('That background could not be opened. Please try again.'))} />
+                                <span key={b.id} className="nl-ground-item">
+                                    <button type="button" className={`nl-ground${content.background === b.url ? ' is-active' : ''}`}
+                                        aria-pressed={content.background === b.url} aria-label="Use this background"
+                                        style={{ backgroundImage: `url('${thumb(b.url, 200)}')` }}
+                                        onClick={() => pickBackground(b.url).catch(() => setError('That background could not be opened. Please try again.'))} />
+                                    {editable && <button type="button" className="nl-ground-delete" aria-label="Delete this background" title="Delete" onClick={() => removeBackground(b)}>✕</button>}
+                                </span>
                             ))}
                             {editable && <UploadButton label="+ UPLOAD" className="nl-ground" busy={uploading === 'background'} onFile={(f) => upload('background', f, addBackground)} />}
                         </div>
@@ -800,7 +809,6 @@ const Editor = ({ token, id, onClose }) => {
                                         <button type="button" key={ink} className={`dash-range-btn${content.ink === ink ? ' is-active' : ''}`}
                                             aria-pressed={content.ink === ink} onClick={() => patch({ ink })}>{label}</button>
                                     ))}
-                                    {editable && chosen && <button type="button" className="dash-range-btn" onClick={removeBackground}>REMOVE BACKGROUND</button>}
                                 </div>
                                 <span className="nl-hint">Outlook on Windows shows one plain colour instead of the picture.</span>
                             </div>
@@ -901,7 +909,6 @@ const Editor = ({ token, id, onClose }) => {
                                         </div>
                                     </div>
                                 )}
-                                <button className="nl-delete" onClick={remove}>DELETE DRAFT</button>
                             </>
                         )}
 

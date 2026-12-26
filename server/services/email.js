@@ -369,8 +369,8 @@ const headingRow = (heading, align = 'center', top = 14) => `
         ${esc(heading)}
       </td></tr>`;
 
-const introRow = (intro, align = 'center', top = 20) => `
-      <tr><td align="${align}" class="c-w m-intro" style="padding:${top}px 24px 0 24px;font-family:${FONT_SANS};font-weight:300;font-size:10px;line-height:15px;letter-spacing:1px;color:#ffffff;">
+const introRow = (intro, align = 'center', top = 20, font = `font-family:${FONT_SANS};font-weight:300;`) => `
+      <tr><td align="${align}" class="c-w m-intro" style="padding:${top}px 24px 0 24px;${font}font-size:10px;line-height:15px;letter-spacing:1px;color:#ffffff;">
         ${intro}
       </td></tr>`;
 
@@ -1854,7 +1854,7 @@ export function renderNewsletter({ content, products = [], discount = null, unsu
         </table>
       </td></tr>${space(40)}` : ''),
         heading: (top) => (c.heading ? headingRow(c.heading, alignOf('heading'), top) : ''),
-        intro: (top) => (c.intro ? introRow(esc(c.intro), alignOf('intro'), top) : ''),
+        intro: (top) => (c.intro ? introRow(esc(c.intro), alignOf('intro'), top, `font-family:${FONT_SERIF};font-weight:400;`) : ''),
         body: message('body', c.body),
         discount: (top) => discountBox(discount, c.discountNote, alignOf('discount'), top),
         products: (top) => productGrid(products, c.productsTitle, top),
