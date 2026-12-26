@@ -96,6 +96,13 @@ export function normalizeContent(raw = {}) {
         c.ground = HEX.test(raw.ground) ? raw.ground.toLowerCase() : '#0a0a0a';
         c.ink = raw.ink === 'dark' ? 'dark' : 'light';
         if (FADES.includes(raw.fade)) c.fade = raw.fade;
+        // Shown whole at one end of the email instead of filling it, with the
+        // room its drawing needs there, in percent of the width: on a phone, and
+        // everywhere else.
+        if (['top', 'bottom'].includes(raw.fit)) {
+            c.fit = raw.fit;
+            c.rooms = [0, 1].map((i) => within(raw.rooms?.[i], [0, 150]));
+        }
     }
     return c;
 }

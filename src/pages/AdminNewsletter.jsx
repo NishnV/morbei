@@ -301,6 +301,7 @@ const Editor = ({ token, id, onClose }) => {
     const [uploading, setUploading] = useState('');
     const [uncut, setUncut] = useState({}); // the photo that could not be cut out, and why
     const [backgrounds, setBackgrounds] = useState([]);
+    const [looks, setLooks] = useState({}); // see groundOf
 
     const drawn = useRef(null);
     const picked = useRef('');
@@ -329,6 +330,15 @@ const Editor = ({ token, id, onClose }) => {
             .catch((err) => { if (alive) setError(err.message); });
         return () => { alive = false; };
     }, [token, id]);
+
+    // Whether the background can be shown whole.
+    const background = content?.background;
+    useEffect(() => {
+        if (!background) return undefined;
+        let alive = true;
+        groundOf(background).then((look) => { if (alive) setLooks({ url: background, ...look }); }).catch(() => {});
+        return () => { alive = false; };
+    }, [background]);
 
     // The subscriber count shown on the send button. The server checks the
     // same number again when it is pressed.
@@ -595,12 +605,14 @@ const Editor = ({ token, id, onClose }) => {
             setUploading('');
         }
     };
-    const pickBackground = async (url) => patch({ background: url, ...await groundOf(url) });
+    // Whole when it is a small drawing on a plain ground; a full picture fills.
+    const usual = ({ fill, whole }) => (whole?.rooms[0] <= 60 ? whole : fill);
+    const pickBackground = async (url) => patch({ background: url, ...usual(await groundOf(url)) });
     const addBackground = async (url) => {
         const look = await groundOf(url);
-        const { background } = await api.addBackground(token, { url, ground: look.ground });
+        const { background } = await api.addBackground(token, { url, ground: look.fill.ground });
         setBackgrounds((list) => [background, ...list]);
-        patch({ background: url, ...look });
+        patch({ background: url, ...usual(look) });
     };
     const chosen = backgrounds.find((b) => b.url === content.background);
     const removeBackground = async ({ id: background, url }) => {
@@ -828,6 +840,19 @@ const Editor = ({ token, id, onClose }) => {
                         </div>
                         {content.background ? (
                             <div className="nl-field">
+                                {looks.url === background && looks.whole && (
+                                    <>
+                                        <span className="nl-label">PLACE THE PICTURE</span>
+                                        <div className="dash-range">
+                                            {[['FILL THE EMAIL', looks.fill], [`WHOLE, AT THE ${looks.whole.fit.toUpperCase()}`, looks.whole]].map(([label, look]) => (
+                                                <button type="button" key={label} className={`dash-range-btn${content.fit === look.fit ? ' is-active' : ''}`}
+                                                    aria-pressed={content.fit === look.fit}
+                                                    onClick={() => patch({ ground: look.ground, fit: look.fit, rooms: look.rooms })}>{label}</button>
+                                            ))}
+                                        </div>
+                                        <span className="nl-hint">Filling cuts the sides off on a phone. Whole shows all of it everywhere, and its plain colour carries on for the rest.</span>
+                                    </>
+                                )}
                                 <span className="nl-label">FADE THE PICTURE</span>
                                 <div className="dash-range">
                                     {[[0, 'NONE'], [40, 'SOME'], [70, 'A LOT']].map(([fade, label]) => (

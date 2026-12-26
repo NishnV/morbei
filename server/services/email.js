@@ -1751,15 +1751,22 @@ export function newsletterGround({ ground, fade = 0, ink }) {
  * The dark ground is painted on many cells, so that no mail client can show
  * through it; here every one of them is cleared and the picture goes on the
  * outermost table. `ground` is the picture's average colour, which is what
- * shows in Outlook on Windows and wherever pictures are blocked. Only the
+ * shows in Outlook on Windows and wherever pictures are blocked.
+ *
+ * Filling a phone's tall, narrow email cuts most of a picture off. One with a
+ * plain edge can be shown whole instead (`fit`), at the top or the bottom:
+ * `ground` is then the colour of that edge and carries on for the rest, as a
+ * gradient so that Gmail's dark mode leaves it alone, and `rooms` keeps the text
+ * off what is drawn. Only the
  * markup's own attributes are touched: what the owner typed is escaped, so it
  * can never look like one.
  */
-function onBackground(html, { background, ground: average, ink, fade }) {
+function onBackground(html, { background, ground: average, ink, fade, fit, rooms }) {
     const ground = newsletterGround({ ground: average, fade, ink });
     const dark = ink === 'dark';
     const text = dark ? '#0a0a0a' : '#ffffff';
-    const out = html
+    const picture = `background-image:url('${esc(newsletterBackground(background, fade, ink))}');`;
+    let out = html
         .replace(/ bgcolor="#0a0a0a"/g, '')
         .replace(/ class="([^"]*)"/g, (m, names) => ` class="${names.split(' ').filter((n) => n !== 'bg-d').join(' ')}"`)
         .replace(/ style="([^"]*)"/g, (m, css) => ` style="${css
@@ -1770,7 +1777,21 @@ function onBackground(html, { background, ground: average, ink, fade }) {
         .replace(/(\.c-[wm] \{ color: )#\w{6}/g, `$1${text}`)
         .replace('<body class="body" style="', `<body class="body" style="background-color:${ground};`)
         .replace(/ background="[^"]*\/email-bg\.png"\s+style="background-image:url\('[^']*'\);background-repeat:repeat;/,
-            ` bgcolor="${ground}" style="background-color:${ground};background-image:url('${esc(newsletterBackground(background, fade, ink))}');background-size:cover;background-position:center top;background-repeat:no-repeat;`);
+            ` bgcolor="${ground}" style="background-color:${ground};${fit
+                ? `background-image:linear-gradient(${ground},${ground});`
+                : `${picture}background-size:cover;background-position:center top;background-repeat:no-repeat;`}`);
+    if (fit) {
+        const [phone, wide] = rooms;
+        const room = phone || wide
+            ? `<div class="m-room" style="padding-top:${wide}%;font-size:0;line-height:0;"></div>` : '';
+        out = out
+            .replace('class="m-col" style="', `class="m-col" style="${picture}background-size:100% auto;background-position:center ${fit};background-repeat:no-repeat;`)
+            .replace(fit === 'top' ? '<!--[if mso]><table role="presentation" width="803"' : /\n {2}<\/td><\/tr>\n<\/table>\n<\/body>/, `${room}$&`)
+            .replace('</head>', `<style>
+@media only screen and (max-width: 480px) { .m-room { padding-top:${phone}% !important; } }
+</style>
+</head>`);
+    }
     if (!dark) return out;
     // Dark text needs the other pair of layers (see GMAIL_CSS): white where
     // there is no text, laid on with `multiply`, which leaves white out. Only on

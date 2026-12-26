@@ -113,8 +113,10 @@ export async function uploadSiteVideo(file, token) {
 }
 
 /**
- * A background's average colour, and whether black or white text reads better
- * on it. Read from the stored copy, since a browser cannot open every kind of
+ * What a background looks like behind a newsletter: `fill`, stretched over all of
+ * it, and `whole`, all of it at one end with its own plain colour carrying on for
+ * the rest, or null when it has no plain edge to carry on from. Each with its
+ * colour, and whether black or white text reads better on that. Read from the stored copy, since a browser cannot open every kind of
  * file it can upload.
  */
 export async function groundOf(url) {
@@ -122,19 +124,41 @@ export async function groundOf(url) {
     picture.crossOrigin = 'anonymous';
     picture.src = thumb(url, 200);
     await picture.decode();
-    const canvas = document.createElement('canvas');
-    canvas.width = 32;
-    canvas.height = 32;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(picture, 0, 0, 32, 32);
-    const { data } = ctx.getImageData(0, 0, 32, 32);
-    const rgb = [0, 0, 0];
-    data.forEach((v, i) => { if (i % 4 < 3) rgb[i % 4] += v / 1024; });
-    const light = rgb.map((v) => (v / 255) ** 2.2).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-    return {
-        ground: `#${rgb.map((v) => Math.min(255, Math.round(v)).toString(16).padStart(2, '0')).join('')}`,
-        ink: light > 0.18 ? 'dark' : 'light',
+    const { data, width: w, height: h } = pixels(drawn(picture, picture.naturalWidth, picture.naturalHeight));
+    const average = (from, to) => {
+        const rgb = [0, 0, 0];
+        for (let i = from * w * 4; i < to * w * 4; i++) if (i % 4 < 3) rgb[i % 4] += data[i] / ((to - from) * w);
+        return rgb;
     };
+    const look = (rgb) => {
+        const light = rgb.map((v) => (v / 255) ** 2.2).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+        return {
+            ground: `#${rgb.map((v) => Math.min(255, Math.round(v)).toString(16).padStart(2, '0')).join('')}`,
+            ink: light > 0.18 ? 'dark' : 'light',
+        };
+    };
+
+    const strip = Math.max(2, Math.round(h * 0.03));
+    const from = (fit) => {
+        const edge = fit === 'bottom' ? average(0, strip) : average(h - strip, h);
+        // How far the plain part goes, in rows, over some of the width.
+        const plain = (left, right) => {
+            for (let row = 0; row < h; row++) {
+                const y = fit === 'bottom' ? row : h - 1 - row;
+                for (let x = Math.floor(w * left); x < w * right; x++) {
+                    const i = (y * w + x) * 4;
+                    if (Math.hypot(data[i] - edge[0], data[i + 1] - edge[1], data[i + 2] - edge[2]) > 20) return row;
+                }
+            }
+            return h;
+        };
+        const all = plain(0, 1);
+        if (all < strip || all === h) return null;
+        // On a wide screen the last lines are narrow, so only the middle can be in their way.
+        const room = (rows) => Math.min(150, Math.ceil(((h - rows) / w) * 100));
+        return { ...look(edge), fit, rooms: [room(all), room(plain(0.3, 0.7))] };
+    };
+    return { fill: { ...look(average(0, h)), fit: undefined, rooms: undefined }, whole: from('bottom') || from('top') };
 }
 
 /** A small version for the dashboard, from wherever the photo is now. */
