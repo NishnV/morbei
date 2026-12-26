@@ -4,8 +4,9 @@ import { requireDashboardToken } from '../middleware/adminToken.js';
 import { findProducts } from '../services/catalogue.js';
 import {
     normalizeContent, previewNewsletter, resolveAudience, publicCampaign, campaignStats,
-    sendTest, startSend, stopSend,
+    sendTest, startSend, stopSend, listBackgrounds, addBackground, removeBackground,
 } from '../services/newsletter.js';
+import { signNewsletterUpload } from '../services/cloudinary.js';
 
 /**
  * The newsletter composer's API, under /api/dashboard/newsletter.
@@ -159,6 +160,32 @@ router.post('/campaigns/:id/stop', async (req, res) => {
         if (!id || !(await stopSend(id))) return res.status(409).json({ error: 'This newsletter is not sending.' });
         res.json({ stopped: true });
     } catch (err) { fail(res, 'stop')(err); }
+});
+
+// Pictures go straight from the browser to the photo storage, once signed for.
+router.post('/photo-signature', (_req, res) => {
+    const signed = signNewsletterUpload();
+    return signed ? res.json(signed) : res.status(503).json({ error: 'Photo storage is not set up on the server.' });
+});
+
+router.get('/backgrounds', async (_req, res) => {
+    try {
+        res.json({ backgrounds: await listBackgrounds() });
+    } catch (err) { fail(res, 'backgrounds')(err); }
+});
+
+router.post('/backgrounds', async (req, res) => {
+    try {
+        const r = await addBackground(req.body);
+        res.status(r.error ? 400 : 201).json(r);
+    } catch (err) { fail(res, 'background')(err); }
+});
+
+router.delete('/backgrounds/:id', async (req, res) => {
+    try {
+        await removeBackground(idOf(req));
+        res.json({ removed: true });
+    } catch (err) { fail(res, 'background removal')(err); }
 });
 
 // Who would get it now, without the addresses themselves.

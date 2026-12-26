@@ -215,6 +215,15 @@ export async function initDB() {
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
+        -- Backgrounds uploaded for newsletters, to pick from again. ground is
+        -- the picture's average colour. Taking one off the list leaves the
+        -- file, because newsletters already sent still show it.
+        CREATE TABLE IF NOT EXISTS newsletter_backgrounds (
+            id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            url TEXT UNIQUE NOT NULL,
+            ground TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
         -- One row per address per campaign, written before anything is sent.
         -- The unique key is what makes a send safe to resume after a crash,
         -- a redeploy or a provider limit: an address is either still queued

@@ -1,18 +1,19 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { adminAPI } from '../lib/api';
+import { groundOf, thumb, uploadNewsletterPhoto } from '../lib/productPhotos';
 
 /**
  * The newsletter composer.
  *
- * A fixed template rather than a free-form builder: header image, heading,
- * a line under it, the message, a discount code, up to six products and a
- * button — every part optional except the subject and heading. A fixed
- * shape is what keeps each issue looking like the shop's other emails, and
- * like the issue before it.
+ * A stack of boxes: header image, heading, a line under it, the message, a
+ * discount code, up to six products, a button and extra text boxes. Each can
+ * be dragged up or down, and the texts set left, centre or right. A stack
+ * rather than free placement, because email apps cannot place things freely.
+ * The background is the shop's black or a picture of the owner's own.
  *
  * The preview on the right is the server's render, the same HTML that is
- * sent. Products and prices are read from Shopify for it, and the discount from our own codes, so
- * what it shows is what a subscriber gets.
+ * sent, with the products, prices and discount as they are now, so what it
+ * shows is what a subscriber gets.
  *
  * Sending is two steps on purpose: a test to yourself of the exact version
  * on screen, then the send to everyone. Change anything after the test and
@@ -67,6 +68,18 @@ const TEMPLATES = [
     },
     { key: 'blank', label: 'BLANK', content: {} },
 ];
+
+/** Keep in step with NEWSLETTER_BOXES in server/services/email.js. */
+const BOXES = {
+    image: 'HEADER IMAGE',
+    heading: 'HEADING',
+    intro: 'LINE UNDER THE HEADING',
+    body: 'MESSAGE',
+    discount: 'DISCOUNT',
+    products: 'PRODUCTS',
+    button: 'BUTTON',
+};
+const MAX_TEXTS = 5;
 
 const when = (iso) => (iso
     ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -148,6 +161,53 @@ const Field = ({ label, hint, children }) => (
     </label>
 );
 
+/** One movable part of the email: a row to drag, opened to edit. */
+const Box = ({ id, name, summary, open, editable, align, onToggle, onAlign, onMove, first, last, onRemove, dragging, onGrab, children }) => (
+    <div className={`nl-box${dragging ? ' is-dragging' : ''}`} data-box={id}>
+        <div className="nl-box-head">
+            {editable && (
+                <span className="nl-box-grip" title="Drag to move" aria-hidden="true"
+                    onPointerDown={(e) => { if (e.button === 0) { e.preventDefault(); onGrab(); } }}>⠿</span>
+            )}
+            <button type="button" className="nl-box-name" onClick={onToggle} aria-expanded={open}>
+                <span>{name}</span>
+                {!open && <span className="nl-hint">{summary || 'EMPTY, NOT SHOWN'}</span>}
+            </button>
+            {editable && (
+                <span className="nl-chosen-actions">
+                    <button type="button" className="dash-range-btn" disabled={first} onClick={() => onMove(-1)} aria-label={`Move ${name} up`}>↑</button>
+                    <button type="button" className="dash-range-btn" disabled={last} onClick={() => onMove(1)} aria-label={`Move ${name} down`}>↓</button>
+                    {onRemove && <button type="button" className="dash-range-btn" onClick={onRemove} aria-label={`Remove ${name}`}>✕</button>}
+                </span>
+            )}
+        </div>
+        {open && (
+            <div className="nl-box-body">
+                {children}
+                {onAlign && (
+                    <div className="nl-field">
+                        <span className="nl-label">ALIGN</span>
+                        <div className="dash-range">
+                            {['left', 'center', 'right'].map((a) => (
+                                <button type="button" key={a} className={`dash-range-btn${align === a ? ' is-active' : ''}`}
+                                    aria-pressed={align === a} onClick={() => onAlign(a)}>{a === 'center' ? 'CENTRE' : a.toUpperCase()}</button>
+                            ))}
+                        </div>
+                    </div>
+                )}
+            </div>
+        )}
+    </div>
+);
+
+const UploadButton = ({ label, busy, onFile, className = 'ret-btn ret-btn--ghost' }) => (
+    <label className={`${className} nl-upload${busy ? ' is-busy' : ''}`}>
+        {busy ? 'UPLOADING…' : label}
+        <input type="file" accept="image/*" disabled={busy} aria-label={label}
+            onChange={(e) => { const [file] = e.target.files; e.target.value = ''; if (file) onFile(file); }} />
+    </label>
+);
+
 const Editor = ({ token, id, onClose }) => {
     const [campaign, setCampaign] = useState(null);
     const [content, setContent] = useState(null);
@@ -174,6 +234,11 @@ const Editor = ({ token, id, onClose }) => {
     const [confirmText, setConfirmText] = useState('');
     const [sending, setSending] = useState(false);
 
+    const [openBox, setOpenBox] = useState('heading');
+    const [dragging, setDragging] = useState('');
+    const [uploading, setUploading] = useState('');
+    const [backgrounds, setBackgrounds] = useState([]);
+
     const savedJson = useRef('');
     const editable = campaign?.status === 'draft';
 
@@ -199,6 +264,9 @@ const Editor = ({ token, id, onClose }) => {
             .catch((err) => setAudienceError(err.message));
     }, [token]);
     useEffect(() => { loadAudience(); }, [loadAudience]);
+    useEffect(() => {
+        api.backgrounds(token).then((r) => setBackgrounds(r.backgrounds)).catch((err) => setError(err.message));
+    }, [token]);
 
     // Save and re-render a moment after typing stops. One timer for both:
     // the preview is of what was typed, the save is so nothing is lost.
@@ -261,13 +329,84 @@ const Editor = ({ token, id, onClose }) => {
     if (error && !campaign) return <p className="dash-error">{error}</p>;
     if (!campaign || !content) return <p className="dash-note">LOADING…</p>;
 
-    const set = (key) => (e) => { setSaveState('unsaved'); setContent((c) => ({ ...c, [key]: e.target.value })); };
+    const patch = (fields) => { setSaveState('unsaved'); setContent((c) => ({ ...c, ...fields })); };
+    const set = (key) => (e) => patch({ [key]: e.target.value });
     const products = content.products || [];
-    const setProducts = (next) => { setSaveState('unsaved'); setContent((c) => ({ ...c, products: next })); };
+    const setProducts = (next) => patch({ products: next });
     const move = (i, d) => {
         const next = [...products];
         [next[i], next[i + d]] = [next[i + d], next[i]];
         setProducts(next);
+    };
+
+    const texts = content.texts || [];
+    const order = content.order || [...Object.keys(BOXES), ...texts.map((t) => t.id)];
+    const place = (box, to) => {
+        const next = order.filter((b) => b !== box);
+        next.splice(to, 0, box);
+        patch({ order: next });
+    };
+    // Pointer events rather than the browser's own drag and drop, which does
+    // nothing on a phone or an iPad.
+    const grab = (box) => {
+        const move = (e) => {
+            const others = [...document.querySelectorAll('.nl-box')].filter((el) => el.dataset.box !== box);
+            const to = others.filter((el) => {
+                const { top, height } = el.getBoundingClientRect();
+                return e.clientY > top + height / 2;
+            }).length;
+            const next = others.map((el) => el.dataset.box);
+            next.splice(to, 0, box);
+            setContent((c) => (next.join() === (c.order || Object.keys(BOXES)).join() ? c : { ...c, order: next }));
+        };
+        const drop = () => {
+            window.removeEventListener('pointermove', move);
+            window.removeEventListener('pointerup', drop);
+            window.removeEventListener('pointercancel', drop);
+            setDragging('');
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', drop);
+        window.addEventListener('pointercancel', drop);
+        setDragging(box);
+    };
+    const addText = () => {
+        const box = `t${Math.max(0, ...texts.map((t) => Number(t.id.slice(1)))) + 1}`;
+        const at = order.includes(openBox) ? order.indexOf(openBox) + 1 : order.length;
+        patch({ texts: [...texts, { id: box, text: '' }], order: [...order.slice(0, at), box, ...order.slice(at)] });
+        setOpenBox(box);
+    };
+    const removeText = (box) => patch({ texts: texts.filter((t) => t.id !== box), order: order.filter((b) => b !== box) });
+
+    const upload = async (what, file, then) => {
+        setUploading(what);
+        setError('');
+        try {
+            const { url } = await uploadNewsletterPhoto(file, token);
+            await then(url);
+        } catch (err) {
+            setError(err.message || 'That picture could not be used.');
+        } finally {
+            setUploading('');
+        }
+    };
+    const pickBackground = async (url) => patch({ background: url, ...await groundOf(url) });
+    const addBackground = async (url) => {
+        const look = await groundOf(url);
+        const { background } = await api.addBackground(token, { url, ground: look.ground });
+        setBackgrounds((list) => [background, ...list]);
+        patch({ background: url, ...look });
+    };
+    const chosen = backgrounds.find((b) => b.url === content.background);
+    const removeBackground = async () => {
+        if (!window.confirm('Remove this background from the list? Newsletters that already use it keep it.')) return;
+        try {
+            await api.removeBackground(token, chosen.id);
+            setBackgrounds((list) => list.filter((b) => b.id !== chosen.id));
+            patch({ background: '' });
+        } catch (err) {
+            setError(err.message);
+        }
     };
 
     const upToDate = preview && preview.hash && JSON.stringify(content) === savedJson.current;
@@ -335,6 +474,104 @@ const Editor = ({ token, id, onClose }) => {
         }
     };
 
+    const fields = {
+        image: (
+            <>
+                <Field label="IMAGE LINK" hint="Upload a photo, paste an https:// link, or pick USE AS IMAGE on a product.">
+                    <input className="ret-note" value={content.heroImage || ''} onChange={set('heroImage')} placeholder="https://" />
+                </Field>
+                {editable && <UploadButton label="UPLOAD PHOTO" busy={uploading === 'image'} onFile={(f) => upload('image', f, (url) => patch({ heroImage: url }))} />}
+            </>
+        ),
+        heading: (
+            <>
+                <Field label="HEADING"><input className="ret-note" value={content.heading || ''} onChange={set('heading')} maxLength={80} /></Field>
+            </>
+        ),
+        intro: (
+            <>
+                <Field label="LINE UNDER THE HEADING"><input className="ret-note" value={content.intro || ''} onChange={set('intro')} maxLength={160} /></Field>
+            </>
+        ),
+        body: (
+            <>
+                <Field label="TEXT" hint="A blank line starts a new paragraph. **Two asterisks** either side make words bold.">
+                    <textarea className="ret-note nl-textarea" value={content.body || ''} onChange={set('body')} rows={8} maxLength={5000} />
+                </Field>
+            </>
+        ),
+        discount: (
+            <>
+                <Field label="CODE" hint="Optional. Make the code in the DISCOUNTS tab first — it is checked again before anything is sent.">
+                    <input className="ret-note" value={content.discountCode || ''} onChange={set('discountCode')} maxLength={40} />
+                </Field>
+                {content.discountCode && preview?.discount && (
+                    <p className="nl-ok">✓ {preview.discount.code} IS ACTIVE: {preview.discount.label.toUpperCase()}
+                        {preview.discount.endsAt ? `, UNTIL ${new Date(preview.discount.endsAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }).toUpperCase()}` : ', NO END DATE'}</p>
+                )}
+                <Field label="NOTE UNDER THE CODE"><input className="ret-note" value={content.discountNote || ''} onChange={set('discountNote')} maxLength={100} /></Field>
+            </>
+        ),
+        products: (
+            <>
+                <Field label="TITLE ABOVE THEM"><input className="ret-note" value={content.productsTitle || ''} onChange={set('productsTitle')} maxLength={40} /></Field>
+                {products.length > 0 && (
+                    <ul className="nl-chosen">
+                        {products.map((pid, i) => {
+                            const p = known.current.get(pid);
+                            return (
+                                <li key={pid} className="nl-chosen-item">
+                                    {p?.image ? <img src={thumb(p.image, 200)} alt="" /> : <span className="nl-noimg" />}
+                                    <span className="nl-chosen-title">{p?.title || '…'}</span>
+                                    <span className="nl-chosen-actions">
+                                        <button type="button" className="dash-range-btn" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+                                        <button type="button" className="dash-range-btn" disabled={i === products.length - 1} onClick={() => move(i, 1)}>↓</button>
+                                        {p?.image && <button type="button" className="dash-range-btn" onClick={() => patch({ heroImage: p.image })}>USE AS IMAGE</button>}
+                                        <button type="button" className="dash-range-btn" onClick={() => setProducts(products.filter((x) => x !== pid))}>✕</button>
+                                    </span>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                )}
+                {editable && products.length < 6 && (
+                    <>
+                        <input className="ret-note nl-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="SEARCH PRODUCTS" />
+                        {searching && <p className="nl-hint">SEARCHING…</p>}
+                        <div className="nl-results">
+                            {results.filter((p) => !products.includes(p.id)).map((p) => (
+                                <button type="button" key={p.id} className="nl-result" onClick={() => setProducts([...products, p.id])}>
+                                    {p.image ? <img src={thumb(p.image, 400)} alt="" /> : <span className="nl-noimg" />}
+                                    <span className="nl-result-title">{p.title}</span>
+                                    <span className="nl-result-price">
+                                        {p.compareAt && <s>{rs(p.compareAt)}</s>} {rs(p.price)}{!p.inStock && ' · SOLD OUT'}
+                                    </span>
+                                </button>
+                            ))}
+                        </div>
+                    </>
+                )}
+            </>
+        ),
+        button: (
+            <>
+                <Field label="LABEL" hint="Leave empty for no button."><input className="ret-note" value={content.ctaLabel || ''} onChange={set('ctaLabel')} maxLength={30} /></Field>
+                <Field label="LINK" hint="A page on the site, like /shop/all, or a full https:// link.">
+                    <input className="ret-note" value={content.ctaLink || ''} onChange={set('ctaLink')} placeholder="/shop/all" />
+                </Field>
+            </>
+        ),
+    };
+    const summaries = {
+        image: content.heroImage && 'PHOTO',
+        heading: content.heading,
+        intro: content.intro,
+        body: content.body,
+        discount: content.discountCode,
+        products: products.length > 0 && `${products.length} OF 6`,
+        button: content.ctaLabel,
+    };
+
     return (
         <>
             <div className="nl-bar">
@@ -354,72 +591,66 @@ const Editor = ({ token, id, onClose }) => {
                             <input className="ret-note" value={content.preheader || ''} onChange={set('preheader')} maxLength={150} />
                         </Field>
 
-                        <h2 className="dash-subtitle">HEADER</h2>
-                        <Field label="IMAGE LINK" hint="Optional. An https:// link to a photo — or pick USE AS IMAGE on a product below.">
-                            <input className="ret-note" value={content.heroImage || ''} onChange={set('heroImage')} placeholder="https://" />
-                        </Field>
-                        <Field label="HEADING"><input className="ret-note" value={content.heading || ''} onChange={set('heading')} maxLength={80} /></Field>
-                        <Field label="LINE UNDER THE HEADING"><input className="ret-note" value={content.intro || ''} onChange={set('intro')} maxLength={160} /></Field>
-
-                        <h2 className="dash-subtitle">MESSAGE</h2>
-                        <Field label="TEXT" hint="A blank line starts a new paragraph. **Two asterisks** either side make words white.">
-                            <textarea className="ret-note nl-textarea" value={content.body || ''} onChange={set('body')} rows={8} maxLength={5000} />
-                        </Field>
-
-                        <h2 className="dash-subtitle">DISCOUNT</h2>
-                        <Field label="CODE" hint="Optional. Make the code in the DISCOUNTS tab first — it is checked again before anything is sent.">
-                            <input className="ret-note" value={content.discountCode || ''} onChange={set('discountCode')} maxLength={40} />
-                        </Field>
-                        {content.discountCode && preview?.discount && (
-                            <p className="nl-ok">✓ {preview.discount.code} IS ACTIVE: {preview.discount.label.toUpperCase()}
-                                {preview.discount.endsAt ? `, UNTIL ${new Date(preview.discount.endsAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }).toUpperCase()}` : ', NO END DATE'}</p>
-                        )}
-                        <Field label="NOTE UNDER THE CODE"><input className="ret-note" value={content.discountNote || ''} onChange={set('discountNote')} maxLength={100} /></Field>
-
-                        <h2 className="dash-subtitle">PRODUCTS ({products.length} / 6)</h2>
-                        <Field label="TITLE ABOVE THEM"><input className="ret-note" value={content.productsTitle || ''} onChange={set('productsTitle')} maxLength={40} /></Field>
-                        {products.length > 0 && (
-                            <ul className="nl-chosen">
-                                {products.map((pid, i) => {
-                                    const p = known.current.get(pid);
-                                    return (
-                                        <li key={pid} className="nl-chosen-item">
-                                            {p?.image ? <img src={`${p.image}${p.image.includes('?') ? '&' : '?'}width=120`} alt="" /> : <span className="nl-noimg" />}
-                                            <span className="nl-chosen-title">{p?.title || '…'}</span>
-                                            <span className="nl-chosen-actions">
-                                                <button type="button" className="dash-range-btn" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
-                                                <button type="button" className="dash-range-btn" disabled={i === products.length - 1} onClick={() => move(i, 1)}>↓</button>
-                                                {p?.image && <button type="button" className="dash-range-btn" onClick={() => { setSaveState('unsaved'); setContent((c) => ({ ...c, heroImage: p.image })); }}>USE AS IMAGE</button>}
-                                                <button type="button" className="dash-range-btn" onClick={() => setProducts(products.filter((x) => x !== pid))}>✕</button>
-                                            </span>
-                                        </li>
-                                    );
-                                })}
-                            </ul>
-                        )}
-                        {editable && products.length < 6 && (
-                            <>
-                                <input className="ret-note nl-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="SEARCH PRODUCTS" />
-                                {searching && <p className="nl-hint">SEARCHING…</p>}
-                                <div className="nl-results">
-                                    {results.filter((p) => !products.includes(p.id)).map((p) => (
-                                        <button type="button" key={p.id} className="nl-result" onClick={() => setProducts([...products, p.id])}>
-                                            {p.image ? <img src={`${p.image}${p.image.includes('?') ? '&' : '?'}width=200`} alt="" /> : <span className="nl-noimg" />}
-                                            <span className="nl-result-title">{p.title}</span>
-                                            <span className="nl-result-price">
-                                                {p.compareAt && <s>{rs(p.compareAt)}</s>} {rs(p.price)}{!p.inStock && ' · SOLD OUT'}
-                                            </span>
-                                        </button>
+                        <h2 className="dash-subtitle">BACKGROUND</h2>
+                        <div className="nl-grounds">
+                            <button type="button" className={`nl-ground${content.background ? '' : ' is-active'}`} aria-pressed={!content.background}
+                                onClick={() => patch({ background: '' })}>BLACK</button>
+                            {/* One that was taken off the list still belongs to this newsletter. */}
+                            {[...(content.background && !chosen ? [{ id: 'own', url: content.background }] : []), ...backgrounds].map((b) => (
+                                <button type="button" key={b.id} className={`nl-ground${content.background === b.url ? ' is-active' : ''}`}
+                                    aria-pressed={content.background === b.url} aria-label="Use this background"
+                                    style={{ backgroundImage: `url('${thumb(b.url, 200)}')` }}
+                                    onClick={() => pickBackground(b.url).catch(() => setError('That background could not be opened. Please try again.'))} />
+                            ))}
+                            {editable && <UploadButton label="+ UPLOAD" className="nl-ground" busy={uploading === 'background'} onFile={(f) => upload('background', f, addBackground)} />}
+                        </div>
+                        {content.background ? (
+                            <div className="nl-field">
+                                <span className="nl-label">FADE THE PICTURE</span>
+                                <div className="dash-range">
+                                    {[[0, 'NONE'], [40, 'SOME'], [70, 'A LOT']].map(([fade, label]) => (
+                                        <button type="button" key={fade} className={`dash-range-btn${(content.fade || 0) === fade ? ' is-active' : ''}`}
+                                            aria-pressed={(content.fade || 0) === fade} onClick={() => patch({ fade })}>{label}</button>
                                     ))}
                                 </div>
-                            </>
-                        )}
+                                <span className="nl-hint">Keeps the text readable on a busy photo.</span>
+                                <span className="nl-label">TEXT COLOUR</span>
+                                <div className="dash-range">
+                                    {[['light', 'WHITE'], ['dark', 'BLACK']].map(([ink, label]) => (
+                                        <button type="button" key={ink} className={`dash-range-btn${content.ink === ink ? ' is-active' : ''}`}
+                                            aria-pressed={content.ink === ink} onClick={() => patch({ ink })}>{label}</button>
+                                    ))}
+                                    {editable && chosen && <button type="button" className="dash-range-btn" onClick={removeBackground}>REMOVE BACKGROUND</button>}
+                                </div>
+                                <span className="nl-hint">Outlook on Windows shows one plain colour instead of the picture.</span>
+                            </div>
+                        ) : <p className="nl-hint">Upload an upright picture. Plain, soft ones keep the text easy to read.</p>}
 
-                        <h2 className="dash-subtitle">BUTTON</h2>
-                        <Field label="LABEL" hint="Leave empty for no button."><input className="ret-note" value={content.ctaLabel || ''} onChange={set('ctaLabel')} maxLength={30} /></Field>
-                        <Field label="LINK" hint="A page on the site, like /shop/all, or a full https:// link.">
-                            <input className="ret-note" value={content.ctaLink || ''} onChange={set('ctaLink')} placeholder="/shop/all" />
-                        </Field>
+                        <h2 className="dash-subtitle">BOXES</h2>
+                        {editable && <p className="nl-hint nl-boxes-hint">Drag a box by its dots, or use the arrows. Click its name to edit it.</p>}
+                        {order.map((box, i) => {
+                            const text = texts.find((t) => t.id === box);
+                            return (
+                                <Box key={box} id={box} name={BOXES[box] || 'TEXT'} summary={text ? text.text : summaries[box]}
+                                    editable={editable} open={!editable || openBox === box}
+                                    onToggle={() => setOpenBox(openBox === box ? '' : box)}
+                                    align={content.align?.[box] || 'center'}
+                                    onAlign={['image', 'products'].includes(box) ? null : (a) => patch({ align: { ...content.align, [box]: a } })}
+                                    first={i === 0} last={i === order.length - 1} onMove={(d) => place(box, i + d)}
+                                    onRemove={text && (() => removeText(box))}
+                                    dragging={dragging === box} onGrab={() => grab(box)}>
+                                    {text ? (
+                                        <Field label="TEXT" hint="A blank line starts a new paragraph. **Two asterisks** either side make words bold.">
+                                            <textarea className="ret-note nl-textarea" value={text.text} rows={4} maxLength={1500}
+                                                onChange={(e) => patch({ texts: texts.map((t) => (t.id === box ? { ...t, text: e.target.value } : t)) })} />
+                                        </Field>
+                                    ) : fields[box]}
+                                </Box>
+                            );
+                        })}
+                        {editable && texts.length < MAX_TEXTS && (
+                            <button type="button" className="ret-btn ret-btn--ghost" onClick={addText}>+ TEXT BOX</button>
+                        )}
                     </fieldset>
 
                     {(errors.length > 0 || warnings.length > 0) && (

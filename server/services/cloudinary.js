@@ -72,6 +72,7 @@ export function signUpload() {
 
 const PRODUCT_FOLDER = 'morbei/products';
 const SITE_FOLDER = 'morbei/site';
+const NEWSLETTER_FOLDER = 'morbei/newsletter';
 
 /** For the dashboard's own uploads: pictures only, into one folder. */
 function signPhotoUpload(folder) {
@@ -85,6 +86,7 @@ function signPhotoUpload(folder) {
 }
 export const signProductUpload = () => signPhotoUpload(PRODUCT_FOLDER);
 export const signSiteUpload = () => signPhotoUpload(SITE_FOLDER);
+export const signNewsletterUpload = () => signPhotoUpload(NEWSLETTER_FOLDER);
 
 /** Whether a photo address is one of ours, before it is written down. */
 function isOurs(url, folder) {
@@ -94,6 +96,7 @@ function isOurs(url, folder) {
 }
 export const isProductPhoto = (url) => isOurs(url, PRODUCT_FOLDER);
 export const isSitePhoto = (url) => isOurs(url, SITE_FOLDER);
+export const isNewsletterPhoto = (url) => isOurs(url, NEWSLETTER_FOLDER);
 
 /**
  * Have Cloudinary fetch a photo from another address. The name is fixed by

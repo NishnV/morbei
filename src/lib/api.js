@@ -401,6 +401,11 @@ export const adminAPI = {
             adminFetch(`/newsletter/campaigns/${id}/send`, token, { method: 'POST', body: JSON.stringify({ expectedCount }) }),
         stop: (token, id) => adminFetch(`/newsletter/campaigns/${id}/stop`, token, { method: 'POST' }),
         audience: (token) => adminFetch('/newsletter/audience', token),
+        signPhoto: (token) => adminFetch('/newsletter/photo-signature', token, { method: 'POST' }),
+        backgrounds: (token) => adminFetch('/newsletter/backgrounds', token),
+        addBackground: (token, background) =>
+            adminFetch('/newsletter/backgrounds', token, { method: 'POST', body: JSON.stringify(background) }),
+        removeBackground: (token, id) => adminFetch(`/newsletter/backgrounds/${id}`, token, { method: 'DELETE' }),
         products: (token, q) => adminFetch(`/newsletter/products?q=${encodeURIComponent(q || '')}`, token),
     },
 };

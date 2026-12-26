@@ -1,10 +1,11 @@
 import crypto from 'crypto';
 import { get, all, run } from '../db/pg.js';
 import { deliver, deliverBatch, BATCH_SIZE } from './mailer.js';
-import { renderNewsletter, NEWSLETTER_SENDER, siteLink } from './email.js';
+import { renderNewsletter, NEWSLETTER_BOXES, NEWSLETTER_SENDER, newsletterBackground, newsletterGround, siteLink } from './email.js';
 import { describeDiscountCode } from './discount.js';
 import { listMarketingConsent } from './shopify-admin.js';
 import { findProductsByIds } from './catalogue.js';
+import { isNewsletterPhoto } from './cloudinary.js';
 import { unsubscribeUrl, oneClickUrl } from './unsubscribe.js';
 import { notifySlackError, notifySlackNotice } from './slack.js';
 
@@ -31,6 +32,12 @@ const LIMITS = {
     discountCode: 40, discountNote: 100, productsTitle: 40, ctaLabel: 30, ctaLink: 500, heroImage: 1000,
 };
 export const MAX_PRODUCTS = 6;
+/** Text boxes besides the message. */
+const MAX_TEXTS = 5;
+const MAX_TEXT = 1500;
+/** How far a background can be faded behind the text, in percent. */
+const FADES = [40, 70];
+const HEX = /^#[0-9a-f]{6}$/i;
 
 const clean = (v, max) => String(v ?? '').replace(/\r\n?/g, '\n').trim().slice(0, max);
 const oneLine = (v, max) => clean(v, max).replace(/\s*\n\s*/g, ' ');
@@ -53,7 +60,38 @@ export function normalizeContent(raw = {}) {
         ctaLabel: oneLine(raw.ctaLabel, LIMITS.ctaLabel).toUpperCase(),
         ctaLink: oneLine(raw.ctaLink, LIMITS.ctaLink),
     };
+
+    // The layout is kept only where it is not the usual one, so a newsletter
+    // that never touched it still hashes as it did before there was one.
+    const texts = new Map();
+    for (const t of Array.isArray(raw.texts) ? raw.texts : []) {
+        if (/^t\d{1,4}$/.test(t?.id) && texts.size < MAX_TEXTS) texts.set(t.id, { id: t.id, text: clean(t.text, MAX_TEXT) });
+    }
+    if (texts.size) c.texts = [...texts.values()];
+
+    const known = [...NEWSLETTER_BOXES, ...texts.keys()];
+    const order = [...new Set([...(Array.isArray(raw.order) ? raw.order : []).filter((b) => known.includes(b)), ...known])];
+    if (order.join() !== NEWSLETTER_BOXES.join()) c.order = order;
+
+    const aligned = known.filter((b) => !['image', 'products'].includes(b) && ['left', 'right'].includes(raw.align?.[b]));
+    if (aligned.length) c.align = Object.fromEntries(aligned.map((b) => [b, raw.align[b]]));
+
+    if (isNewsletterPhoto(raw.background)) {
+        c.background = raw.background;
+        c.ground = HEX.test(raw.ground) ? raw.ground.toLowerCase() : '#0a0a0a';
+        c.ink = raw.ink === 'dark' ? 'dark' : 'light';
+        if (FADES.includes(raw.fade)) c.fade = raw.fade;
+    }
     return c;
+}
+
+/** Contrast between two colours as WCAG counts it, from 1 to 21. */
+function contrast(a, b) {
+    const [hi, lo] = [a, b].map((hex) => [1, 3, 5]
+        .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+        .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)).sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
 }
 
 /** Stable across key order, so the same content always hashes the same. */
@@ -76,7 +114,8 @@ export async function resolveContent(content) {
 
     if (!c.subject) errors.push('Add a subject line.');
     if (!c.heading) errors.push('Add a heading.');
-    if (!c.body && c.products.length === 0 && !c.discountCode) {
+    const texts = (c.texts || []).map((t) => t.text).filter(Boolean);
+    if (!c.body && !texts.length && c.products.length === 0 && !c.discountCode) {
         errors.push('Add a message, a product or a discount — the email has nothing in it yet.');
     }
     if (c.heroImage && !isHttps(c.heroImage)) errors.push('The image link must start with https://.');
@@ -84,12 +123,15 @@ export async function resolveContent(content) {
         errors.push('The button link must be a page on the site (like /shop/all) or start with https://.');
     }
     if (c.discountNote && !c.discountCode) warnings.push('The discount note is not shown without a code.');
+    if (c.background && contrast(newsletterGround(c), c.ink === 'dark' ? '#0a0a0a' : '#ffffff') < 4.5) {
+        warnings.push('The text may be hard to read on this background. Fade it, or try the other text colour.');
+    }
     if (!c.preheader) warnings.push('No preview text: inboxes will show the first words of the email instead.');
 
     // The wording makes the same promise as the code box, and outlives it:
     // clear the code and "use the code below at checkout" is still there.
     if (!c.discountCode
-        && /\b(use|enter|apply|with)\b[^.!?\n]{0,40}\bcode\b/i.test([c.subject, c.preheader, c.heading, c.intro, c.body].join('\n'))) {
+        && /\b(use|enter|apply|with)\b[^.!?\n]{0,40}\bcode\b/i.test([c.subject, c.preheader, c.heading, c.intro, c.body, ...texts].join('\n'))) {
         errors.push('The text tells people to use a code, but no discount code is added. Add one below, or change that line.');
     }
 
@@ -135,6 +177,27 @@ export async function resolveContent(content) {
     return { content: c, products, discount, errors, warnings };
 }
 
+/* ─────────────── backgrounds ─────────────── */
+
+export const listBackgrounds = () => all('SELECT id, url, ground FROM newsletter_backgrounds ORDER BY id DESC LIMIT 60');
+
+export async function addBackground({ url, ground } = {}) {
+    if (!isNewsletterPhoto(url) || !HEX.test(ground)) return { error: 'That picture could not be used.' };
+    // Made now, so that the first subscriber is not the one who waits for it.
+    const made = await fetch(newsletterBackground(url), { signal: AbortSignal.timeout(30000) })
+        .then(async (res) => { await res.arrayBuffer(); return res.ok; })
+        .catch(() => false);
+    if (!made) return { error: 'The picture could not be prepared for email. Please try again, or try another one.' };
+    const background = await get(
+        `INSERT INTO newsletter_backgrounds (url, ground) VALUES ($1, $2)
+         ON CONFLICT (url) DO UPDATE SET ground = EXCLUDED.ground RETURNING id, url, ground`,
+        [url, ground.toLowerCase()]
+    );
+    return { background };
+}
+
+export const removeBackground = (id) => run('DELETE FROM newsletter_backgrounds WHERE id = $1', [id]);
+
 const UNSUB_MARK = 'https://unsubscribe.invalid/__MORBEI_UNSUBSCRIBE__';
 
 /** Render once; the unsubscribe link is filled in per recipient. */
@@ -143,6 +206,7 @@ function renderTemplate(resolved) {
         content: resolved.content,
         products: resolved.products,
         discount: resolved.discount,
+        order: resolved.content.order,
         unsubscribeUrl: UNSUB_MARK,
     });
     return { subject, html };

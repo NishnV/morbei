@@ -36,7 +36,33 @@ async function upload(file, sign) {
     return { url: data.secure_url, width: data.width, height: data.height };
 }
 export const uploadProductPhoto = (file, token) => upload(file, () => adminAPI.products.signPhoto(token));
+export const uploadNewsletterPhoto = (file, token) => upload(file, () => adminAPI.newsletter.signPhoto(token));
 export const uploadSitePhoto = (file, token) => upload(file, () => adminAPI.sitePhotos.sign(token));
+
+/**
+ * A background's average colour, and whether black or white text reads better
+ * on it. Read from the stored copy, since a browser cannot open every kind of
+ * file it can upload.
+ */
+export async function groundOf(url) {
+    const picture = new Image();
+    picture.crossOrigin = 'anonymous';
+    picture.src = thumb(url, 200);
+    await picture.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = 32;
+    canvas.height = 32;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(picture, 0, 0, 32, 32);
+    const { data } = ctx.getImageData(0, 0, 32, 32);
+    const rgb = [0, 0, 0];
+    data.forEach((v, i) => { if (i % 4 < 3) rgb[i % 4] += v / 1024; });
+    const light = rgb.map((v) => (v / 255) ** 2.2).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    return {
+        ground: `#${rgb.map((v) => Math.min(255, Math.round(v)).toString(16).padStart(2, '0')).join('')}`,
+        ink: light > 0.18 ? 'dark' : 'light',
+    };
+}
 
 /** A small version for the dashboard, from wherever the photo is now. */
 export function thumb(url, width = 200) {

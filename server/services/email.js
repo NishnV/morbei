@@ -358,6 +358,38 @@ function protectFromGmailInversion(html) {
     });
 }
 
+// The rows shell() places itself, and the newsletter places wherever its
+// order says.
+
+// Fixed at the design's 16px / 1.92px rather than sized by string
+// length. The old rule gave "THANK YOU" 34px — more than twice the
+// design — and a longer heading 24px, so no two emails agreed.
+const headingRow = (heading, align = 'center', top = 14) => `
+      <tr><td align="${align}" class="c-w m-h" style="padding:${top}px 24px 0 24px;font-family:${FONT_SERIF};font-size:16px;line-height:22px;letter-spacing:1.92px;color:#ffffff;">
+        ${esc(heading)}
+      </td></tr>`;
+
+const introRow = (intro, align = 'center', top = 20) => `
+      <tr><td align="${align}" class="c-w m-intro" style="padding:${top}px 24px 0 24px;font-family:${FONT_SANS};font-weight:300;font-size:10px;line-height:15px;letter-spacing:1px;color:#ffffff;">
+        ${intro}
+      </td></tr>`;
+
+// align="left" on a table makes it float, so only the centred one uses it.
+const boxAlign = (align) => ({ left: 'style="margin:0 auto 0 0;"', right: 'style="margin:0 0 0 auto;"' }[align] || 'align="center"');
+
+const buttonRow = (cta, align = 'center') => `
+      <tr><td align="${align}" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:44px 24px 0 24px;">
+        <!-- Outlined, as the welcome design draws SHOP NOW, rather than the
+             filled white button this was: one button style across every
+             email, and a white fill is the thing Gmail's dark mode handles
+             worst. Wrapped from outside so the outline survives it too. -->
+        ${gmailKeep(`<table role="presentation" ${boxAlign(align)} cellpadding="0" cellspacing="0" border="0">
+          <tr><td align="center" class="br gm-skip" style="border:1px solid #ffffff;padding:13px 38px;line-height:18px;">
+            <a href="${esc(cta.href)}" class="c-w" style="font-family:${FONT_SANS};font-size:10px;line-height:18px;letter-spacing:0.22em;color:#ffffff;text-decoration:none;">${esc(cta.label)}</a>
+          </td></tr>
+        </table>`)}
+      </td></tr>`;
+
 /**
  * The wrapper every customer-facing message shares.
  *
@@ -375,10 +407,6 @@ function protectFromGmailInversion(html) {
 function shell({ title, eyebrow, heading, intro = '', body = '', cta, media = '',
     footerNote = '', isTest = false, footerTop = 44, logoGap = 40, phone = {}, hero = '', preheader = '',
     extraCss = '' }) {
-    // Fixed at the design's 16px / 1.92px rather than sized by string
-    // length. The old rule gave "THANK YOU" 34px — more than twice the
-    // design — and a longer heading 24px, so no two emails agreed.
-    const headingSize = 16;
     return protectFromGmailInversion(`<!DOCTYPE html>
 <html lang="en"><head>
 <meta charset="utf-8">
@@ -499,14 +527,8 @@ ${eyebrow ? `
       <tr><td align="center" class="c-m" style="padding:0 24px;font-family:${FONT_SANS};font-size:10px;letter-spacing:0.3em;color:#8a8a8a;">
         ${esc(eyebrow)}
       </td></tr>` : ''}
-${heading ? `
-      <tr><td align="center" class="c-w m-h" style="padding:14px 24px 0 24px;font-family:${FONT_SERIF};font-size:${headingSize}px;line-height:22px;letter-spacing:1.92px;color:#ffffff;">
-        ${esc(heading)}
-      </td></tr>` : ''}
-${intro ? `
-      <tr><td align="center" class="c-w m-intro" style="padding:20px 24px 0 24px;font-family:${FONT_SANS};font-weight:300;font-size:10px;line-height:15px;letter-spacing:1px;color:#ffffff;">
-        ${intro}
-      </td></tr>` : ''}
+${heading ? headingRow(heading) : ''}
+${intro ? introRow(intro) : ''}
 
 ${/* The body goes between this table's rows, so it must itself be rows. A
      bare <table> here is not allowed inside a table: the browser closes
@@ -516,18 +538,7 @@ ${/* The body goes between this table's rows, so it must itself be rows. A
 ${cta ? (cta.style === 'link' ? `
       <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:22px 24px 0 24px;">
         <a href="${esc(cta.href)}" class="c-w" style="font-family:${FONT_SANS};font-size:10px;letter-spacing:0.18em;color:#ffffff;text-decoration:underline;">${esc(cta.label)}</a>
-      </td></tr>` : `
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:44px 24px 0 24px;">
-        <!-- Outlined, as the welcome design draws SHOP NOW, rather than the
-             filled white button this was: one button style across every
-             email, and a white fill is the thing Gmail's dark mode handles
-             worst. Wrapped from outside so the outline survives it too. -->
-        ${gmailKeep(`<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0">
-          <tr><td align="center" class="br gm-skip" style="border:1px solid #ffffff;padding:13px 38px;line-height:18px;">
-            <a href="${esc(cta.href)}" class="c-w" style="font-family:${FONT_SANS};font-size:10px;line-height:18px;letter-spacing:0.22em;color:#ffffff;text-decoration:none;">${esc(cta.label)}</a>
-          </td></tr>
-        </table>`)}
-      </td></tr>`) : ''}
+      </td></tr>` : buttonRow(cta)) : ''}
 
 ${media ? `
       <tr><td align="center" style="padding:44px 0 0 0;">
@@ -1158,10 +1169,10 @@ ${messageBody([
  * ignores margins on a table. Falsy entries are dropped, so a conditional
  * paragraph can be passed as `cond && text`.
  */
-function messageBody(paras) {
-    const para = (text) => `<tr><td style="padding:0 8px 28px;">
+function messageBody(paras, align = 'center') {
+    const para = (text) => `<tr><td style="padding:0 ${align === 'center' ? 8 : 24}px 28px;">
         <p class="c-m" style="margin:0;color:#8a8a8a;font-family:${FONT_SANS};
-                  font-size:10px;line-height:20px;letter-spacing:1px;text-align:center;
+                  font-size:10px;line-height:20px;letter-spacing:1px;text-align:${align};
                   font-style:italic;text-transform:uppercase;">${text}</p></td></tr>`;
     return `<tr><td style="padding:0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
                   style="margin-top:34px;">
@@ -1598,6 +1609,9 @@ ${hairline(58, 'm-hl-close')}`;
 
 /* ───────────────────────── Newsletter ───────────────────────── */
 
+/** What a newsletter is made of, in the order it starts with. */
+export const NEWSLETTER_BOXES = ['image', 'heading', 'intro', 'body', 'discount', 'products', 'button'];
+
 /** Who a newsletter is from and where replies go — the store, as for every email. */
 export const NEWSLETTER_SENDER = { from: STORE_FROM, replyTo: STORE_EMAIL || undefined };
 
@@ -1609,12 +1623,13 @@ export function siteLink(href) {
     return v;
 }
 
-// Shopify's CDN crops on request, so every product photo is exactly 4:5 and
+// Both photo stores crop on request, so every product photo is exactly 4:5 and
 // exactly the size the cell asks for. A photo that came out a fraction of a
 // pixel tall would put a seam round the text under it in Gmail's dark mode
 // (see GMAIL_CSS), and mixed shapes would make the grid uneven anyway.
 function cropped(url, w, h) {
     if (!url) return '';
+    if (OWN_PHOTO.test(url)) return url.replace(OWN_PHOTO, `$&c_fill,w_${w},h_${h},f_jpg,q_auto/`);
     if (!/^https:\/\/cdn\.shopify\.com\//.test(url)) return url;
     return `${url}${url.includes('?') ? '&' : '?'}width=${w}&height=${h}&crop=center`;
 }
@@ -1695,14 +1710,14 @@ function productGrid(products, title) {
       </td></tr>`;
 }
 
-function discountBox(discount, note) {
+function discountBox(discount, note, align) {
     if (!discount) return '';
     const ends = discount.endsAt
         ? ` · UNTIL ${new Date(discount.endsAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }).toUpperCase()}`
         : '';
     return `
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:44px 24px 0 24px;">
-        ${gmailKeep(`<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0">
+      <tr><td align="${align}" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:44px 24px 0 24px;">
+        ${gmailKeep(`<table role="presentation" ${boxAlign(align)} cellpadding="0" cellspacing="0" border="0">
           <tr><td align="center" class="br gm-skip" style="border:1px solid #ffffff;padding:20px 40px;">
             <div class="c-w m-disc-t" style="font-family:${FONT_SANS};font-weight:300;font-size:8px;line-height:15px;letter-spacing:1.6px;color:#ffffff;">USE CODE</div>
             <div class="c-w m-disc-code" style="padding-top:4px;font-family:${FONT_SERIF};font-size:18px;line-height:28px;letter-spacing:3px;color:#ffffff;">${esc(discount.code)}</div>
@@ -1714,20 +1729,92 @@ function discountBox(discount, note) {
 }
 
 /**
+ * A chosen background at the size an email needs, mixed `fade` percent of the
+ * way to black, or to white under black text, so that text stays readable on
+ * a busy picture. JPEG, because not every mail client shows newer kinds.
+ */
+export const newsletterBackground = (url, fade = 0, ink = 'light') => url.replace(OWN_PHOTO,
+    `$&c_limit,w_1600/${fade ? `co_rgb:${ink === 'dark' ? 'ffffff' : '000000'},e_colorize:${fade}/` : ''}f_jpg,q_auto/`);
+
+/** The plain colour that goes with it. */
+export function newsletterGround({ ground, fade = 0, ink }) {
+    const to = ink === 'dark' ? 255 : 0;
+    return `#${[1, 3, 5].map((i) => {
+        const v = parseInt(ground.slice(i, i + 2), 16);
+        return Math.round(v + (to - v) * (fade / 100)).toString(16).padStart(2, '0');
+    }).join('')}`;
+}
+
+/**
+ * The finished newsletter on the owner's own background.
+ *
+ * The dark ground is painted on many cells, so that no mail client can show
+ * through it; here every one of them is cleared and the picture goes on the
+ * outermost table. `ground` is the picture's average colour, which is what
+ * shows in Outlook on Windows and wherever pictures are blocked. Only the
+ * markup's own attributes are touched: what the owner typed is escaped, so it
+ * can never look like one.
+ */
+function onBackground(html, { background, ground: average, ink, fade }) {
+    const ground = newsletterGround({ ground: average, fade, ink });
+    const dark = ink === 'dark';
+    const text = dark ? '#0a0a0a' : '#ffffff';
+    const out = html
+        .replace(/ bgcolor="#0a0a0a"/g, '')
+        .replace(/ class="([^"]*)"/g, (m, names) => ` class="${names.split(' ').filter((n) => n !== 'bg-d').join(' ')}"`)
+        .replace(/ style="([^"]*)"/g, (m, css) => ` style="${css
+            .replace(/background(-color)?:#(0a0a0a|1a1a1a);/g, '')
+            .replace(/background-image:linear-gradient\(#0a0a0a,#0a0a0a\);/g, '')
+            .replace(/#ffffff|#8a8a8a/g, text)}"`)
+        // Gmail's dark mode: the rules that put the colours back.
+        .replace(/(\.c-[wm] \{ color: )#\w{6}/g, `$1${text}`)
+        .replace('<body class="body" style="', `<body class="body" style="background-color:${ground};`)
+        .replace(/ background="[^"]*\/email-bg\.png"\s+style="background-image:url\('[^']*'\);background-repeat:repeat;/,
+            ` bgcolor="${ground}" style="background-color:${ground};background-image:url('${esc(newsletterBackground(background, fade, ink))}');background-size:cover;background-position:center top;background-repeat:no-repeat;`);
+    if (!dark) return out;
+    // Dark text needs the other pair of layers (see GMAIL_CSS): white where
+    // there is no text, laid on with `multiply`, which leaves white out. Only on
+    // the sizes Gmail's app has, because in a browser zoomed to an uneven size
+    // these layers would show as thin lines round the text.
+    return out
+        .replace('/email-logo.png', '/email-logo-dark.png')
+        .replace(GMAIL_CSS, `
+@media only screen and (max-width: 820px) {
+  u + .body .gm-s { background:#000; mix-blend-mode:multiply; }
+  u + .body .gm-d { background:#fff; mix-blend-mode:difference; }
+}
+`);
+}
+
+/**
  * A newsletter, as the composer previews it and as every subscriber gets it.
  *
- * `products` and `discount` are what Shopify said at render time, never what
+ * `products` and `discount` are what the shop said at render time, never what
  * the browser saved. The unsubscribe link is a placeholder in the preview and
  * per recipient in a real send.
+ *
+ * `order` is the boxes from top to bottom. The wordmark above them and the
+ * contact and unsubscribe lines below stay where they are.
  */
-export function renderNewsletter({ content, products = [], discount = null, unsubscribeUrl = '#' }) {
+export function renderNewsletter({ content, products = [], discount = null, unsubscribeUrl = '#', order = NEWSLETTER_BOXES }) {
     const c = content || {};
-    // A Shopify original can be several megabytes; ask the CDN for twice
-    // the column instead.
-    const heroSrc = c.heroImage && /^https:\/\/cdn\.shopify\.com\//.test(c.heroImage) && !/[?&]width=/.test(c.heroImage)
-        ? `${c.heroImage}${c.heroImage.includes('?') ? '&' : '?'}width=1118`
-        : c.heroImage;
-    const hero = c.heroImage ? `
+    const alignOf = (box) => c.align?.[box] || 'center';
+    // An original can be several megabytes; ask for twice the column instead.
+    const heroSrc = OWN_PHOTO.test(c.heroImage || '')
+        ? thumb(c.heroImage, 1118)
+        : c.heroImage && /^https:\/\/cdn\.shopify\.com\//.test(c.heroImage) && !/[?&]width=/.test(c.heroImage)
+            ? `${c.heroImage}${c.heroImage.includes('?') ? '&' : '?'}width=1118`
+            : c.heroImage;
+    const space = (px) => `
+      <tr><td style="padding:${px}px 0 0 0;font-size:0;line-height:0;">&nbsp;</td></tr>`;
+    const message = (box, text) => {
+        const paras = newsletterParagraphs(text);
+        return paras.length ? messageBody(paras, alignOf(box)) : '';
+    };
+
+    // Each gets the box above it, null at the top, for the space between.
+    const boxes = {
+        image: (above) => (c.heroImage ? `${above ? space(48) : ''}
       <tr><td align="center" style="padding:0;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:559px;margin:0 auto;">
           <tr><td align="center" height="700" bgcolor="#0a0a0a" class="bg-d m-hero gm-skip"
@@ -1736,26 +1823,34 @@ export function renderNewsletter({ content, products = [], discount = null, unsu
             <a href="${esc(siteLink(c.ctaLink))}" style="display:block;height:100%;text-decoration:none;">&nbsp;</a>
           </td></tr>
         </table>
-      </td></tr>` : '';
+      </td></tr>${space(40)}` : ''),
+        heading: (above) => (c.heading ? headingRow(c.heading, alignOf('heading'), !above || above === 'image' ? 14 : 48) : ''),
+        intro: (above) => (c.intro
+            ? introRow(esc(c.intro), alignOf('intro'), { heading: 20, image: 14 }[above] || (above ? 48 : 14)) : ''),
+        body: () => message('body', c.body),
+        discount: () => discountBox(discount, c.discountNote, alignOf('discount')),
+        products: () => productGrid(products, c.productsTitle),
+        button: () => (c.ctaLabel ? buttonRow({ label: c.ctaLabel, href: siteLink(c.ctaLink) }, alignOf('button')) : ''),
+    };
+    for (const t of c.texts || []) boxes[t.id] = () => message(t.id, t.text);
 
-    const paras = newsletterParagraphs(c.body);
-    const body = [
-        paras.length ? messageBody(paras) : '',
-        discountBox(discount, c.discountNote),
-        productGrid(products, c.productsTitle),
-    ].join('');
+    let above = null;
+    const body = order.map((box) => {
+        const rows = boxes[box]?.(above) || '';
+        if (rows) above = box;
+        return rows;
+    }).join('');
 
     const html = shell({
-        title: c.subject,
-        heading: c.heading,
-        intro: c.intro ? esc(c.intro) : '',
+        title: c.subject || c.heading,
         preheader: c.preheader,
-        hero,
         body,
-        cta: c.ctaLabel ? { label: c.ctaLabel, href: siteLink(c.ctaLink) } : undefined,
         extraCss: NEWSLETTER_CSS,
         footerNote: `<span class="c-m" style="color:#8a8a8a;font-size:8px;line-height:15px;">YOU SIGNED UP FOR NEWS FROM MORBEI.</span><br>`
             + `<a href="${esc(unsubscribeUrl)}" class="c-m" style="color:#8a8a8a;font-size:8px;text-decoration:underline;">UNSUBSCRIBE</a>`,
     });
-    return { subject: c.subject, html };
+    return {
+        subject: c.subject,
+        html: c.background ? onBackground(html, c) : html,
+    };
 }
