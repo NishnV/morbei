@@ -1800,16 +1800,21 @@ function onBackground(html, { background, ground: average, ink, fade, fit, rooms
 </head>`);
     }
     if (!dark) return out;
-    // Dark text needs the other pair of layers (see GMAIL_CSS): white where
-    // there is no text, laid on with `multiply`, which leaves white out. Only on
+    // Dark text needs other layers (see GMAIL_CSS): white where there is no
+    // text, laid on with `multiply`, which leaves white out. Gmail makes white a
+    // very dark grey, not black, so no colour can be relied on to come back as
+    // white. Two layers of the same colour differ by nothing whatever Gmail makes
+    // of it, and a white it leaves alone, a gradient, turns that to white. Only on
     // the sizes Gmail's app has, because in a browser zoomed to an uneven size
     // these layers would show as thin lines round the text.
     return out
         .replace('/email-logo.png', '/email-logo-dark.png')
+        .replace(/<div class="gm-s"><div class="gm-d">([\s\S]*?)<\/div><\/div>/g,
+            '<div class="gm-s"><div class="gm-d"><div class="gm-e">$1</div></div></div>')
         .replace(GMAIL_CSS, `
 @media only screen and (max-width: 820px) {
-  u + .body .gm-s { background:#000; mix-blend-mode:multiply; }
-  u + .body .gm-d { background:#fff; mix-blend-mode:difference; }
+  u + .body .gm-s { background-color:#fff; background-image:linear-gradient(#fff,#fff); mix-blend-mode:multiply; }
+  u + .body .gm-d, u + .body .gm-e { background:#fff; mix-blend-mode:difference; }
 }
 `);
 }
