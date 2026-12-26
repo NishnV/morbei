@@ -24,20 +24,51 @@ async function fitted(file) {
 }
 
 /** Straight from this computer to the photo storage, once our server has signed for it. */
-async function upload(file, sign) {
-    const picture = await fitted(file);
+async function send(file, content, sign, kind) {
     const { cloudName, fields } = await sign();
     const body = new FormData();
-    body.append('file', picture, file.name);
+    body.append('file', content, file.name);
     for (const [key, value] of Object.entries(fields)) body.append(key, value);
-    const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, { method: 'POST', body });
+    const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/${kind}/upload`, { method: 'POST', body });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data?.secure_url) throw new Error(`${file.name}: ${data?.error?.message || 'the upload failed'}`);
-    return { url: data.secure_url, width: data.width, height: data.height };
+    return data;
+}
+async function upload(file, sign) {
+    const { secure_url: url, width, height } = await send(file, await fitted(file), sign, 'image');
+    return { url, width, height };
 }
 export const uploadProductPhoto = (file, token) => upload(file, () => adminAPI.products.signPhoto(token));
 export const uploadNewsletterPhoto = (file, token) => upload(file, () => adminAPI.newsletter.signPhoto(token));
 export const uploadSitePhoto = (file, token) => upload(file, () => adminAPI.sitePhotos.sign(token));
+
+/* Every play uses some of the storage's monthly allowance, so a clip is short. */
+const VIDEO_SECONDS = 30;
+const VIDEO_BYTES = 100 * 1000 * 1000;
+const tooLong = (file, seconds) => {
+    if (seconds > VIDEO_SECONDS + 0.5) {
+        throw new Error(`${file.name} is ${Math.round(seconds)} seconds long. Cut it to ${VIDEO_SECONDS} seconds or less.`);
+    }
+};
+
+/** Its length, or 0 when this browser cannot open that kind. */
+const secondsOf = (file) => new Promise((done) => {
+    const video = document.createElement('video');
+    const end = (seconds) => { clearTimeout(timer); URL.revokeObjectURL(video.src); done(Number.isFinite(seconds) ? seconds : 0); };
+    const timer = setTimeout(() => end(0), 5000);
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => end(video.duration);
+    video.onerror = () => end(0);
+    video.src = URL.createObjectURL(file);
+});
+
+export async function uploadSiteVideo(file, token) {
+    if (file.size > VIDEO_BYTES) throw new Error(`${file.name} is ${Math.round(file.size / 1e6)} MB. The most a video can be is 100 MB.`);
+    tooLong(file, await secondsOf(file));
+    const { secure_url: url, width, height, duration } = await send(file, file, () => adminAPI.sitePhotos.signVideo(token), 'video');
+    tooLong(file, duration);
+    return { url, width, height };
+}
 
 /**
  * A background's average colour, and whether black or white text reads better

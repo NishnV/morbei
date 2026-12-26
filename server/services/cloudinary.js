@@ -74,11 +74,11 @@ const PRODUCT_FOLDER = 'morbei/products';
 const SITE_FOLDER = 'morbei/site';
 const NEWSLETTER_FOLDER = 'morbei/newsletter';
 
-/** For the dashboard's own uploads: pictures only, into one folder. */
-function signPhotoUpload(folder) {
+/** For the dashboard's own uploads: one kind of file, into one folder. */
+function signPhotoUpload(folder, formats = 'jpg,png,webp,avif,heic') {
     if (!uploadsConfigured) return null;
     const params = {
-        allowed_formats: 'jpg,png,webp,avif,heic',
+        allowed_formats: formats,
         folder,
         timestamp: Math.floor(Date.now() / 1000),
     };
@@ -86,16 +86,18 @@ function signPhotoUpload(folder) {
 }
 export const signProductUpload = () => signPhotoUpload(PRODUCT_FOLDER);
 export const signSiteUpload = () => signPhotoUpload(SITE_FOLDER);
+export const signSiteVideoUpload = () => signPhotoUpload(SITE_FOLDER, 'mp4,mov,webm');
 export const signNewsletterUpload = () => signPhotoUpload(NEWSLETTER_FOLDER);
 
-/** Whether a photo address is one of ours, before it is written down. */
-function isOurs(url, folder) {
+/** Whether an address is one of ours, before it is written down. */
+function isOurs(url, folder, kind = 'image') {
     return typeof url === 'string' && url.length < 500
-        && url.startsWith(`https://res.cloudinary.com/${CLOUD_NAME}/image/upload/`)
+        && url.startsWith(`https://res.cloudinary.com/${CLOUD_NAME}/${kind}/upload/`)
         && url.includes(`/${folder}/`) && !/[\s"'<>]/.test(url);
 }
 export const isProductPhoto = (url) => isOurs(url, PRODUCT_FOLDER);
 export const isSitePhoto = (url) => isOurs(url, SITE_FOLDER);
+export const isSiteVideo = (url) => isOurs(url, SITE_FOLDER, 'video') && /\/v\d+\/[^?#]+\.\w+$/.test(url);
 export const isNewsletterPhoto = (url) => isOurs(url, NEWSLETTER_FOLDER);
 
 /**
@@ -135,4 +137,81 @@ export async function makeSizes(url, sizes = SIZES) {
         }
     }
     return true;
+}
+
+/* ── Homepage videos ── */
+
+const VIDEO = 'fps_1-30,ac_none,vc_h264';
+const even = (n) => Math.max(2, Math.round(n / 2) * 2);
+
+/**
+ * The two versions the shop plays, without sound. Phones show an upright
+ * strip out of the middle, so theirs is cut to 3:4 first: sharper than a small
+ * copy of the whole picture, and half the download.
+ */
+function videoShapes(width, height) {
+    const strip = Math.min(width, height * 0.75);
+    const scale = Math.min(1, 810 / strip, 1280 / height);
+    return {
+        large: 'c_limit,h_1920,w_1920',
+        small: `c_fill,h_${even(height * scale)},w_${even(strip * scale)}`,
+    };
+}
+const versionOf = (shape, quality) => `${shape},${VIDEO},${quality}`;
+
+/** The addresses of both, each with its first frame to show while it loads. */
+export function videoAddresses(url, width, height) {
+    const { large, small } = videoShapes(width, height);
+    const at = (transformation, ext) => url
+        .replace('/video/upload/', `/video/upload/${transformation}/`).replace(/\.\w+$/, `.${ext}`);
+    return {
+        large: at(versionOf(large, 'q_auto'), 'mp4'),
+        small: at(versionOf(small, 'q_auto:eco'), 'mp4'),
+        largePoster: at(`so_0,${large},q_auto`, 'webp'),
+        smallPoster: at(`so_0,${small},q_auto`, 'webp'),
+    };
+}
+
+/** Over 40MB the free plan only converts a video when asked like this. */
+async function startVideo(url, width, height) {
+    const { large, small } = videoShapes(width, height);
+    const params = {
+        eager: `${versionOf(large, 'q_auto')}/mp4|${versionOf(small, 'q_auto:eco')}/mp4`,
+        eager_async: 'true',
+        public_id: decodeURIComponent(url.match(/\/v\d+\/(.+)\.\w+$/)[1]),
+        timestamp: Math.floor(Date.now() / 1000),
+        type: 'upload',
+    };
+    const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUD_NAME}/video/explicit`, {
+        method: 'POST',
+        body: new URLSearchParams({ ...params, api_key: API_KEY, signature: sign(params) }),
+        signal: AbortSignal.timeout(30000),
+    });
+    if (!res.ok) throw new Error(`Cloudinary ${res.status}: ${(await res.json().catch(() => null))?.error?.message || 'no answer'}`);
+}
+
+const started = new Set();
+
+/**
+ * Whether both versions exist yet. Takes up to a minute or so, so it answers
+ * 'waiting' and is asked again. Only a refusal that will not change throws.
+ */
+export async function videoReady(url, width, height) {
+    if (!started.has(url)) {
+        started.add(url);
+        // A smaller video is converted by being asked for below, so this failing is not the end.
+        await startVideo(url, width, height).catch((err) => console.error('video not started ahead:', err.message));
+    }
+    const answers = await Promise.all(Object.values(videoAddresses(url, width, height)).map(async (address) => {
+        try {
+            const res = await fetch(address, { signal: AbortSignal.timeout(50000) });
+            await res.body?.cancel();
+            return { status: res.status, why: res.headers.get('x-cld-error') || '' };
+        } catch {
+            return { status: 0, why: '' };
+        }
+    }));
+    const no = answers.find((a) => a.status === 400 && !/too large/i.test(a.why));
+    if (no) throw new Error(`Cloudinary would not convert the video: ${no.why || 400}`);
+    return answers.every((a) => a.status === 200);
 }

@@ -364,6 +364,9 @@ export const adminAPI = {
         list: (token) => adminFetch('/site-photos', token),
         copy: (token) => adminFetch('/site-photos/copy', token, { method: 'POST' }),
         sign: (token) => adminFetch('/site-photos/signature', token, { method: 'POST' }),
+        signVideo: (token) => adminFetch('/site-photos/signature?kind=video', token, { method: 'POST' }),
+        setVideo: (token, slot, video) => adminFetch(`/site-photos/${slot}/video`, token, { method: 'PUT', body: JSON.stringify(video) }),
+        shows: (token, slot, video) => adminFetch(`/site-photos/${slot}/shows`, token, { method: 'PUT', body: JSON.stringify({ video }) }),
         set: (token, slot, photo) => adminFetch(`/site-photos/${slot}`, token, { method: 'PUT', body: JSON.stringify(photo) }),
     },
     discounts: {

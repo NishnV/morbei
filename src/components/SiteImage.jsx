@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { useSiteImages } from '../hooks/useSiteImages';
 import { shopifyImage, shopifySrcSet } from '../utils/shopifyImage';
+import SiteVideo from './SiteVideo';
 
 /**
  * An image slot the store owner can change from the dashboard's PHOTOS tab.
+ * On the homepage it can be a video instead.
  *
  * Replaces a hardcoded `<img src="/campaign-1.webp">` with a named slot. If the
  * slot has an image assigned it wins; otherwise the file in public/ shows.
@@ -21,6 +23,7 @@ import { shopifyImage, shopifySrcSet } from '../utils/shopifyImage';
  * @param {number}  width     Render width hint, drives the CDN transform.
  * @param {number[]} widths   srcset widths. Omit for a single-size image.
  * @param {boolean} priority  Set on the LCP image — eager + high fetchPriority.
+ * @param {boolean} active    False while something covers it. Only a video minds.
  */
 export default function SiteImage({
     slot,
@@ -30,6 +33,7 @@ export default function SiteImage({
     widths,
     sizes,
     priority = false,
+    active = true,
     className,
     ...rest
 }) {
@@ -39,6 +43,14 @@ export default function SiteImage({
     // If that file has since been deleted the request 404s, and
     // a broken image is worse than the stale-but-present local copy.
     const [managedFailed, setManagedFailed] = useState(false);
+    const [videoFailed, setVideoFailed] = useState(false);
+
+    if (managed?.video && !videoFailed) {
+        return (
+            <SiteVideo video={managed.video} alt={managed.alt || alt} className={className}
+                small={width <= 800} priority={priority} active={active} onFail={() => setVideoFailed(true)} />
+        );
+    }
 
     const useManaged = managed && !managedFailed;
     const src = useManaged ? shopifyImage(managed.url, width) : fallback;

@@ -468,6 +468,12 @@ export async function initDB() {
             height INTEGER NOT NULL,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
+        -- A homepage place can hold a video as well; show_video says which one
+        -- the shop shows. The photo stays, for when a video cannot be played.
+        ALTER TABLE site_photos ADD COLUMN IF NOT EXISTS video_url TEXT;
+        ALTER TABLE site_photos ADD COLUMN IF NOT EXISTS video_width INTEGER;
+        ALTER TABLE site_photos ADD COLUMN IF NOT EXISTS video_height INTEGER;
+        ALTER TABLE site_photos ADD COLUMN IF NOT EXISTS show_video BOOLEAN NOT NULL DEFAULT false;
 
         -- Our own discount codes; see services/discount.js. value is a
         -- percentage, or paise when kind is 'amount'.

@@ -545,6 +545,12 @@
     display: block;
 }
 
+/* iPhones on low power will not start a video by themselves and put a play
+   button on it. The first frame is enough there. */
+.fp-page video::-webkit-media-controls-start-playback-button {
+    display: none !important;
+}
+
 /* Hero SHOP CTA — visible on all screens */
 .fp-hero-cta {
     position: absolute;
@@ -611,7 +617,8 @@
     height: 100%;
 }
 
-.fp-editorial-half img {
+.fp-editorial-half img,
+.fp-editorial-half video {
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -724,7 +731,8 @@
     min-height: 0;
 }
 
-.fp-cat-img img {
+.fp-cat-img img,
+.fp-cat-img video {
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -733,7 +741,8 @@
 }@media (hover: hover) {
 
 
-    .fp-cat-item:hover .fp-cat-img img {
+    .fp-cat-item:hover .fp-cat-img img,
+    .fp-cat-item:hover .fp-cat-img video {
         transform: scale(1.04);
     }
 }

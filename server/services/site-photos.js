@@ -1,6 +1,8 @@
 import { all, get, run, withTransaction } from '../db/pg.js';
 import { listSiteImages } from './shopify-storefront.js';
-import { storePhoto, makeSizes, isSitePhoto, uploadsConfigured, SITE_SIZES } from './cloudinary.js';
+import {
+    storePhoto, makeSizes, isSitePhoto, isSiteVideo, uploadsConfigured, videoAddresses, videoReady, SITE_SIZES,
+} from './cloudinary.js';
 import { productKey, variantKey } from './stock.js';
 
 /**
@@ -12,6 +14,9 @@ import { productKey, variantKey } from './stock.js';
  *
  * A photo is only written down once it exists in every size the shop shows,
  * so a customer never waits for one to be made.
+ *
+ * A homepage place can hold a video too, and shows either one. Its photo is
+ * kept, for switching back and for a browser that cannot play the video.
  */
 
 /** Where each photo goes. The slot names are also in the pages, on <SiteImage>. */
@@ -28,6 +33,7 @@ const PLACES = [
     { slot: 'account-side', page: 'SIGN-IN', name: 'Beside the sign-in form', hint: 'Upright.' },
 ];
 export const isPlace = (slot) => PLACES.some((p) => p.slot === slot);
+const takesVideo = (place) => place?.page === 'HOMEPAGE';
 
 class Refused extends Error {}
 const refused = (err) => {
@@ -42,16 +48,20 @@ const SERVED_FOR_MS = 60 * 1000;
 let served = null;
 let servedAt = 0;
 
-/** Every photo by slot, or null while Shopify still has them. */
+const videoOf = (r) => (r?.video_url ? videoAddresses(r.video_url, r.video_width, r.video_height) : null);
+
+/** Every photo by slot, or null while Shopify still has them. `video` is there when it is to be shown. */
 export async function servedSitePhotos() {
     if (!served || Date.now() - servedAt > SERVED_FOR_MS) {
-        const mine = all('SELECT slot, url, alt, width, height FROM site_photos');
+        const mine = all('SELECT * FROM site_photos');
         served = mine;
         servedAt = Date.now();
         mine.catch(() => { if (served === mine) served = null; });
     }
     const rows = await served;
-    return rows.length ? Object.fromEntries(rows.map(({ slot, ...photo }) => [slot, photo])) : null;
+    return rows.length ? Object.fromEntries(rows.map((r) => [r.slot, {
+        url: r.url, alt: r.alt, width: r.width, height: r.height, ...(r.show_video && r.video_url ? { video: videoOf(r) } : {}),
+    }])) : null;
 }
 
 /* ── For the dashboard ── */
@@ -61,7 +71,17 @@ export async function listSitePhotos() {
     return {
         copied: rows.size > 0,
         configured: uploadsConfigured,
-        photos: PLACES.map((p) => ({ ...p, url: rows.get(p.slot)?.url || null, updatedAt: rows.get(p.slot)?.updated_at || null })),
+        photos: PLACES.map((p) => {
+            const row = rows.get(p.slot);
+            return {
+                ...p,
+                url: row?.url || null,
+                takesVideo: takesVideo(p),
+                video: videoOf(row),
+                showsVideo: Boolean(row?.show_video && row.video_url),
+                updatedAt: row?.updated_at || null,
+            };
+        }),
     };
 }
 
@@ -109,8 +129,10 @@ export function copySitePhotos() {
     return copying;
 }
 
+const isSize = (...numbers) => numbers.every((n) => Number.isInteger(n) && n > 0 && n < 50000);
+
 export async function setSitePhoto(slot, { url, width, height } = {}) {
-    if (!isSitePhoto(url) || ![width, height].every((n) => Number.isInteger(n) && n > 0 && n < 50000)) {
+    if (!isSitePhoto(url) || !isSize(width, height)) {
         return { error: 'That is not a photo from our storage.' };
     }
     if (!await get('SELECT 1 FROM site_photos LIMIT 1')) return { error: 'Copy the photos from Shopify first.' };
@@ -121,6 +143,30 @@ export async function setSitePhoto(slot, { url, width, height } = {}) {
          ON CONFLICT (slot) DO UPDATE SET url = EXCLUDED.url, width = EXCLUDED.width, height = EXCLUDED.height, alt = '', updated_at = now()`,
         [slot, url, width, height]
     );
+    served = null;
+    return { ok: true };
+}
+
+/** Answers { waiting } until the video is ready to be shown, and is then asked again. */
+export async function setSiteVideo(slot, { url, width, height } = {}) {
+    if (!takesVideo(PLACES.find((p) => p.slot === slot))) return { error: 'Only the homepage can show a video.' };
+    if (!isSiteVideo(url) || !isSize(width, height)) return { error: 'That is not a video from our storage.' };
+    if (!await get('SELECT 1 FROM site_photos WHERE slot = $1', [slot])) return { error: 'Put a photo there first.' };
+    if (!await videoReady(url, width, height)) return { waiting: true };
+    await run(
+        `UPDATE site_photos SET video_url = $2, video_width = $3, video_height = $4, show_video = true, updated_at = now()
+          WHERE slot = $1`,
+        [slot, url, width, height]
+    );
+    served = null;
+    return { ok: true };
+}
+
+export async function showSiteVideo(slot, show) {
+    const { rowCount } = await run(
+        'UPDATE site_photos SET show_video = $2, updated_at = now() WHERE slot = $1 AND video_url IS NOT NULL', [slot, show]
+    );
+    if (!rowCount) return { error: 'There is no video there yet.' };
     served = null;
     return { ok: true };
 }
