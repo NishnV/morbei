@@ -518,6 +518,9 @@
     background: rgba(0, 0, 0, 0.75); color: #fff; font-family: inherit; font-size: 11px; line-height: 1; cursor: pointer;
 }
 .nl-ground-delete:hover { background: #000; }
+.nl-photo-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.nl-photo-actions .nl-upload { align-items: center; }
+.nl-photo-hint { display: block; margin: 8px 0 1.1rem; }
 .nl-upload { position: relative; display: inline-flex; cursor: pointer; }
 .nl-upload.is-busy { opacity: 0.5; cursor: default; }
 .nl-upload input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: inherit; font-size: 0; }

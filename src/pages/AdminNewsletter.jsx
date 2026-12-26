@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { adminAPI } from '../lib/api';
-import { groundOf, thumb, uploadNewsletterPhoto } from '../lib/productPhotos';
+import { clearNewsletterPhoto, groundOf, thumb, uploadNewsletterPhoto } from '../lib/productPhotos';
 
 /**
  * The newsletter composer.
@@ -299,6 +299,7 @@ const Editor = ({ token, id, onClose }) => {
     const [openBox, setOpenBox] = useState('heading');
     const [dragging, setDragging] = useState('');
     const [uploading, setUploading] = useState('');
+    const [uncut, setUncut] = useState({}); // the photo that could not be cut out, and why
     const [backgrounds, setBackgrounds] = useState([]);
 
     const drawn = useRef(null);
@@ -571,10 +572,25 @@ const Editor = ({ token, id, onClose }) => {
         setUploading(what);
         setError('');
         try {
-            const { url } = await uploadNewsletterPhoto(file, token);
-            await then(url);
+            const { url, clear } = await uploadNewsletterPhoto(file, token);
+            await then(url, clear);
         } catch (err) {
             setError(err.message || 'That picture could not be used.');
+        } finally {
+            setUploading('');
+        }
+    };
+    const clearImage = async () => {
+        const from = content.heroImage;
+        setUploading('clear');
+        setUncut({});
+        try {
+            const url = await clearNewsletterPhoto(from, token);
+            setSaveState('unsaved');
+            // Another photo may have been put in while this one was being cut.
+            setContent((c) => (c.heroImage === from ? { ...c, heroImage: url, clearImage: url } : c));
+        } catch (err) {
+            setUncut({ url: from, why: err.message || 'That picture could not be used.' });
         } finally {
             setUploading('');
         }
@@ -660,7 +676,24 @@ const Editor = ({ token, id, onClose }) => {
                 <Field label="IMAGE LINK" hint="Upload a photo, paste an https:// link, or pick USE AS IMAGE on a product.">
                     <input className="ret-note" value={content.heroImage || ''} onChange={set('heroImage')} placeholder="https://" />
                 </Field>
-                {editable && <UploadButton label="UPLOAD PHOTO" busy={uploading === 'image'} onFile={(f) => upload('image', f, (url) => patch({ heroImage: url }))} />}
+                {editable && (
+                    <div className="nl-photo-actions">
+                        <UploadButton label="UPLOAD PHOTO" busy={uploading === 'image'}
+                            onFile={(f) => upload('image', f, (url, clear) => patch({ heroImage: url, clearImage: clear ? url : '' }))} />
+                        {content.heroImage && content.clearImage !== content.heroImage && (
+                            <button type="button" className="ret-btn ret-btn--ghost" disabled={Boolean(uploading)} onClick={clearImage}>
+                                {uploading === 'clear' ? 'REMOVING…' : 'REMOVE BACKGROUND'}
+                            </button>
+                        )}
+                    </div>
+                )}
+                {editable && content.heroImage && (uncut.url === content.heroImage ? <p className="dash-error">{uncut.why}</p> : (
+                    <span className="nl-hint nl-photo-hint">
+                        {content.clearImage === content.heroImage
+                            ? 'The background is see-through.'
+                            : 'Remove background is for one item against a single flat colour.'}
+                    </span>
+                ))}
             </>
         ),
         heading: (

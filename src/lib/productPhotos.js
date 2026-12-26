@@ -1,26 +1,39 @@
 import { adminAPI } from './api';
+import { cutOut, isClear } from './cutout';
 
 /** The free plan refuses photos over 25 megapixels or 10MB. */
 const MAX_PIXELS = 24e6;
 const MAX_BYTES = 9.5 * 1024 * 1024;
 
-/** A photo straight off the camera is over the limit, so it is made smaller here first. */
+function drawn(picture, width, height) {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.floor(width));
+    canvas.height = Math.max(1, Math.floor(height));
+    canvas.getContext('2d').drawImage(picture, 0, 0, canvas.width, canvas.height);
+    return canvas;
+}
+const pixels = (canvas) => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+const saved = (canvas, type) => new Promise((done) => { canvas.toBlob(done, type, 0.92); });
+
+/**
+ * A photo straight off the camera is over the limit, so it is made smaller here
+ * first. `clear` says whether it has a see-through background, which JPEG loses.
+ */
 async function fitted(file) {
     let picture;
     try {
         picture = await createImageBitmap(file, { imageOrientation: 'from-image' });
     } catch {
-        return file; // a kind this browser cannot open; the storage may still take it
+        return { content: file, clear: false }; // a kind this browser cannot open; the storage may still take it
     }
-    const pixels = picture.width * picture.height;
-    if (pixels <= MAX_PIXELS && file.size <= MAX_BYTES) return file;
-    const scale = Math.min(1, Math.sqrt(MAX_PIXELS / pixels));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.floor(picture.width * scale);
-    canvas.height = Math.floor(picture.height * scale);
-    canvas.getContext('2d').drawImage(picture, 0, 0, canvas.width, canvas.height);
-    const smaller = await new Promise((done) => { canvas.toBlob(done, 'image/jpeg', 0.92); });
-    return smaller || file;
+    const { width, height } = picture;
+    const small = Math.min(1, 200 / Math.max(width, height));
+    const clear = file.type !== 'image/jpeg' && isClear(pixels(drawn(picture, width * small, height * small)));
+    if (width * height <= MAX_PIXELS && file.size <= MAX_BYTES) return { content: file, clear };
+    // A PNG is several times the size of a JPEG, so it has to come down further.
+    const scale = Math.min(1, clear ? 2000 / Math.max(width, height) : Math.sqrt(MAX_PIXELS / (width * height)));
+    const smaller = await saved(drawn(picture, width * scale, height * scale), clear ? 'image/png' : 'image/jpeg');
+    return { content: smaller || file, clear };
 }
 
 /** Straight from this computer to the photo storage, once our server has signed for it. */
@@ -35,11 +48,40 @@ async function send(file, content, sign, kind) {
     return data;
 }
 async function upload(file, sign) {
-    const { secure_url: url, width, height } = await send(file, await fitted(file), sign, 'image');
-    return { url, width, height };
+    const { content, clear } = await fitted(file);
+    const { secure_url: url, width, height } = await send(file, content, sign, 'image');
+    return { url, width, height, clear };
 }
 export const uploadProductPhoto = (file, token) => upload(file, () => adminAPI.products.signPhoto(token));
 export const uploadNewsletterPhoto = (file, token) => upload(file, () => adminAPI.newsletter.signPhoto(token));
+
+/**
+ * The same photo with its plain background cut away, as a new upload. One that
+ * is see-through already comes back as it is.
+ */
+export async function clearNewsletterPhoto(url, token) {
+    const opened = async (src) => {
+        const picture = new Image();
+        picture.crossOrigin = 'anonymous';
+        picture.src = src;
+        await picture.decode();
+        return picture;
+    };
+    // The file itself, since a copy in another size takes the storage several
+    // seconds to make. A copy only for a kind this browser cannot open.
+    const picture = await opened(url)
+        .catch(() => opened(url.replace('/image/upload/', '/image/upload/c_limit,w_1400,f_png/')))
+        .catch(() => { throw new Error('That photo could not be opened here. Upload it with UPLOAD PHOTO, then try again.'); });
+    const scale = Math.min(1, 1400 / picture.naturalWidth, 2100 / picture.naturalHeight);
+    const canvas = drawn(picture, picture.naturalWidth * scale, picture.naturalHeight * scale);
+    const photo = pixels(canvas);
+    if (isClear(photo)) return url;
+    const cut = cutOut(photo);
+    if (!cut) throw new Error('This photo has no plain background to remove. It works on one item against a single flat colour.');
+    canvas.getContext('2d').putImageData(new ImageData(cut.data, cut.width, cut.height), 0, 0);
+    const file = new File([await saved(canvas, 'image/png')], 'cutout.png', { type: 'image/png' });
+    return (await uploadNewsletterPhoto(file, token)).url;
+}
 export const uploadSitePhoto = (file, token) => upload(file, () => adminAPI.sitePhotos.sign(token));
 
 /* Every play uses some of the storage's monthly allowance, so a clip is short. */

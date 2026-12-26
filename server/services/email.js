@@ -103,9 +103,9 @@ const OWN_PHOTO = /^https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/(?=v\d
 
 // Asking for double the display width keeps
 // the thumbnail sharp on the phone screens most of these are opened on.
-function thumb(url, width = 160) {
+function thumb(url, width = 160, kind = 'jpg') {
     if (!url) return '';
-    if (OWN_PHOTO.test(url)) return url.replace(OWN_PHOTO, `$&c_limit,w_${width},f_jpg,q_auto/`);
+    if (OWN_PHOTO.test(url)) return url.replace(OWN_PHOTO, `$&c_limit,w_${width},f_${kind},q_auto/`);
     return `${url}${url.includes('?') ? '&' : '?'}width=${width}`;
 }
 
@@ -1807,8 +1807,10 @@ export function renderNewsletter({ content, products = [], discount = null, unsu
     const css = [];
     const alignOf = (box) => c.align?.[box] || 'center';
     // An original can be several megabytes; ask for twice the column instead.
+    // One with its background cut away has to stay a PNG, and is shown whole.
+    const clear = Boolean(c.heroImage) && c.clearImage === c.heroImage;
     const heroSrc = OWN_PHOTO.test(c.heroImage || '')
-        ? thumb(c.heroImage, 1118)
+        ? thumb(c.heroImage, 1118, clear ? 'png' : 'jpg')
         : c.heroImage && /^https:\/\/cdn\.shopify\.com\//.test(c.heroImage) && !/[?&]width=/.test(c.heroImage)
             ? `${c.heroImage}${c.heroImage.includes('?') ? '&' : '?'}width=1118`
             : c.heroImage;
@@ -1848,7 +1850,7 @@ export function renderNewsletter({ content, products = [], discount = null, unsu
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:559px;margin:0 auto;">
           <tr><td align="center" height="700" bgcolor="#0a0a0a" class="bg-d m-hero gm-skip"
                   background="${esc(heroSrc)}"
-                  style="height:700px;background-color:#0a0a0a;background-image:url('${esc(heroSrc)}');background-size:cover;background-position:center;background-repeat:no-repeat;">
+                  style="height:700px;background-color:#0a0a0a;background-image:url('${esc(heroSrc)}');background-size:${clear ? 'contain' : 'cover'};background-position:center;background-repeat:no-repeat;">
             <a href="${esc(siteLink(c.ctaLink))}" style="display:block;height:100%;text-decoration:none;">&nbsp;</a>
           </td></tr>
         </table>

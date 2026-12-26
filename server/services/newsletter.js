@@ -61,6 +61,10 @@ export function normalizeContent(raw = {}) {
         ctaLink: oneLine(raw.ctaLink, LIMITS.ctaLink),
     };
 
+    // Which photo has a see-through background. The address and not a yes, so
+    // that putting another photo in its place ends it.
+    if (c.heroImage && raw.clearImage === c.heroImage) c.clearImage = c.heroImage;
+
     // The layout is kept only where it is not the usual one, so a newsletter
     // that never touched it still hashes as it did before there was one.
     const texts = new Map();
