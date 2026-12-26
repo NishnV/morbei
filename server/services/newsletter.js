@@ -76,6 +76,17 @@ export function normalizeContent(raw = {}) {
     const aligned = known.filter((b) => !['image', 'products'].includes(b) && ['left', 'right'].includes(raw.align?.[b]));
     if (aligned.length) c.align = Object.fromEntries(aligned.map((b) => [b, raw.align[b]]));
 
+    // How far a box may go sideways depends on the side it starts from. Keep
+    // in step with SIDEWAYS in src/pages/AdminNewsletter.jsx.
+    const within = (v, [min, max]) => Math.min(max, Math.max(min, Math.round(Number(v)) || 0));
+    const shifted = known.flatMap((b) => {
+        const side = ['image', 'products'].includes(b) ? [0, 0] : { left: [0, 60], right: [-60, 0] }[c.align?.[b]] || [-30, 30];
+        const x = within(raw.shift?.[b]?.x, side);
+        const y = within(raw.shift?.[b]?.y, [-70, 300]);
+        return x || y ? [[b, { x, y }]] : [];
+    });
+    if (shifted.length) c.shift = Object.fromEntries(shifted);
+
     if (isNewsletterPhoto(raw.background)) {
         c.background = raw.background;
         c.ground = HEX.test(raw.ground) ? raw.ground.toLowerCase() : '#0a0a0a';
@@ -201,26 +212,27 @@ export const removeBackground = (id) => run('DELETE FROM newsletter_backgrounds 
 const UNSUB_MARK = 'https://unsubscribe.invalid/__MORBEI_UNSUBSCRIBE__';
 
 /** Render once; the unsubscribe link is filled in per recipient. */
-function renderTemplate(resolved) {
-    const { subject, html } = renderNewsletter({
+function renderTemplate(resolved, mark = false) {
+    return renderNewsletter({
+        mark,
         content: resolved.content,
         products: resolved.products,
         discount: resolved.discount,
         order: resolved.content.order,
         unsubscribeUrl: UNSUB_MARK,
     });
-    return { subject, html };
 }
 
 export async function previewNewsletter(content) {
     const resolved = await resolveContent(content);
-    const { html } = renderTemplate(resolved);
+    const { html, tops } = renderTemplate(resolved, true);
     const bytes = Buffer.byteLength(html, 'utf8');
     // Gmail hides everything past 102KB behind "View entire message" — and
     // the unsubscribe link is at the very end.
     if (bytes > 95 * 1024) resolved.warnings.push(`The email is ${Math.round(bytes / 1024)}KB; Gmail cuts off messages past 102KB. Use fewer products or a shorter message.`);
     return {
         html: html.split(UNSUB_MARK).join('#'),
+        tops,
         errors: resolved.errors,
         warnings: resolved.warnings,
         hash: contentHash(resolved.content),

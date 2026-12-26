@@ -377,8 +377,8 @@ const introRow = (intro, align = 'center', top = 20) => `
 // align="left" on a table makes it float, so only the centred one uses it.
 const boxAlign = (align) => ({ left: 'style="margin:0 auto 0 0;"', right: 'style="margin:0 0 0 auto;"' }[align] || 'align="center"');
 
-const buttonRow = (cta, align = 'center') => `
-      <tr><td align="${align}" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:44px 24px 0 24px;">
+const buttonRow = (cta, align = 'center', top = 44) => `
+      <tr><td align="${align}" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:${top}px 24px 0 24px;">
         <!-- Outlined, as the welcome design draws SHOP NOW, rather than the
              filled white button this was: one button style across every
              email, and a white fill is the thing Gmail's dark mode handles
@@ -1169,14 +1169,14 @@ ${messageBody([
  * ignores margins on a table. Falsy entries are dropped, so a conditional
  * paragraph can be passed as `cond && text`.
  */
-function messageBody(paras, align = 'center') {
+function messageBody(paras, align = 'center', top = 68) {
     const para = (text) => `<tr><td style="padding:0 ${align === 'center' ? 8 : 24}px 28px;">
         <p class="c-m" style="margin:0;color:#8a8a8a;font-family:${FONT_SANS};
                   font-size:10px;line-height:20px;letter-spacing:1px;text-align:${align};
                   font-style:italic;text-transform:uppercase;">${text}</p></td></tr>`;
     return `<tr><td style="padding:0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
-                  style="margin-top:34px;">
-    <tr><td style="height:34px;line-height:34px;font-size:0;">&nbsp;</td></tr>
+                  style="margin-top:${Math.min(34, top)}px;">
+    ${top > 34 ? `<tr><td style="height:${top - 34}px;line-height:${top - 34}px;font-size:0;">&nbsp;</td></tr>` : ''}
     ${paras.filter(Boolean).map(para).join('\n    ')}
 </table></td></tr>`;
 }
@@ -1690,16 +1690,16 @@ function productCard(p) {
         </table>`;
 }
 
-function productGrid(products, title) {
+function productGrid(products, title, top) {
     if (!products.length) return '';
     const rows = [];
     for (let i = 0; i < products.length; i += 2) rows.push(products.slice(i, i + 2));
     const heading = title ? `
-      <tr><td align="center" class="c-w m-np-h" style="padding:57px 24px 0 24px;font-family:${FONT_SANS};font-weight:800;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;text-transform:uppercase;">
+      <tr><td align="center" class="c-w m-np-h" style="padding:${top}px 24px 0 24px;font-family:${FONT_SANS};font-weight:800;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;text-transform:uppercase;">
         ${esc(title)}
       </td></tr>` : '';
     return `${heading}
-      <tr><td style="padding:${title ? 24 : 57}px 24px 0 24px;">
+      <tr><td style="padding:${title ? 24 : top}px 24px 0 24px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
           ${rows.map((pair, r) => `<tr>
             ${pair.length === 1
@@ -1710,13 +1710,13 @@ function productGrid(products, title) {
       </td></tr>`;
 }
 
-function discountBox(discount, note, align) {
+function discountBox(discount, note, align, top) {
     if (!discount) return '';
     const ends = discount.endsAt
         ? ` · UNTIL ${new Date(discount.endsAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }).toUpperCase()}`
         : '';
     return `
-      <tr><td align="${align}" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:44px 24px 0 24px;">
+      <tr><td align="${align}" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:${top}px 24px 0 24px;">
         ${gmailKeep(`<table role="presentation" ${boxAlign(align)} cellpadding="0" cellspacing="0" border="0">
           <tr><td align="center" class="br gm-skip" style="border:1px solid #ffffff;padding:20px 40px;">
             <div class="c-w m-disc-t" style="font-family:${FONT_SANS};font-weight:300;font-size:8px;line-height:15px;letter-spacing:1.6px;color:#ffffff;">USE CODE</div>
@@ -1795,9 +1795,16 @@ function onBackground(html, { background, ground: average, ink, fade }) {
  *
  * `order` is the boxes from top to bottom. The wordmark above them and the
  * contact and unsubscribe lines below stay where they are.
+ *
+ * `shift` moves one box a little: `y` pixels down, taken from or added to the
+ * space above it, and `x` percent of the width to the right. Email has no free
+ * positions, so sideways is an empty cell beside the box. `tops` in the answer
+ * is the space above each box, which is as far up as it can go. `mark` names
+ * the boxes in the markup, for dragging them in the preview.
  */
-export function renderNewsletter({ content, products = [], discount = null, unsubscribeUrl = '#', order = NEWSLETTER_BOXES }) {
+export function renderNewsletter({ content, products = [], discount = null, unsubscribeUrl = '#', order = NEWSLETTER_BOXES, mark = false }) {
     const c = content || {};
+    const css = [];
     const alignOf = (box) => c.align?.[box] || 'center';
     // An original can be several megabytes; ask for twice the column instead.
     const heroSrc = OWN_PHOTO.test(c.heroImage || '')
@@ -1807,14 +1814,36 @@ export function renderNewsletter({ content, products = [], discount = null, unsu
             : c.heroImage;
     const space = (px) => `
       <tr><td style="padding:${px}px 0 0 0;font-size:0;line-height:0;">&nbsp;</td></tr>`;
-    const message = (box, text) => {
+    const message = (box, text) => (top) => {
         const paras = newsletterParagraphs(text);
-        return paras.length ? messageBody(paras, alignOf(box)) : '';
+        return paras.length ? messageBody(paras, alignOf(box), top) : '';
+    };
+    const sideways = (box, rows) => {
+        const x = c.shift?.[box]?.x || 0;
+        if (!x) return rows;
+        // A centred box moves by half of what is taken from its side.
+        const width = Math.abs(x) * (alignOf(box) === 'center' ? 2 : 1);
+        // Half as far on a phone, where the text would be left too narrow.
+        css.push(`.m-s-${box} { width:${width / 2}% !important; } .m-c-${box} { width:${100 - width / 2}% !important; }`);
+        const gap = `<td width="${width}%" class="m-s-${box}" style="width:${width}%;padding:0;font-size:0;line-height:0;">&nbsp;</td>`;
+        return `
+      <tr><td style="padding:0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+        ${x > 0 ? gap : ''}<td width="${100 - width}%" class="m-c-${box}" valign="top" style="width:${100 - width}%;padding:0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows}</table></td>${x < 0 ? gap : ''}
+      </tr></table></td></tr>`;
     };
 
-    // Each gets the box above it, null at the top, for the space between.
+    // The usual space above each, given the box above it, null at the top.
+    const topOf = (box, above) => ({
+        image: above ? 48 : 0,
+        heading: !above || above === 'image' ? 14 : 48,
+        intro: { heading: 20, image: 14 }[above] || (above ? 48 : 14),
+        discount: 44,
+        products: 57,
+        button: 44,
+    }[box] ?? 68);
+
     const boxes = {
-        image: (above) => (c.heroImage ? `${above ? space(48) : ''}
+        image: (top) => (c.heroImage ? `${top ? space(top) : ''}
       <tr><td align="center" style="padding:0;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:559px;margin:0 auto;">
           <tr><td align="center" height="700" bgcolor="#0a0a0a" class="bg-d m-hero gm-skip"
@@ -1824,33 +1853,41 @@ export function renderNewsletter({ content, products = [], discount = null, unsu
           </td></tr>
         </table>
       </td></tr>${space(40)}` : ''),
-        heading: (above) => (c.heading ? headingRow(c.heading, alignOf('heading'), !above || above === 'image' ? 14 : 48) : ''),
-        intro: (above) => (c.intro
-            ? introRow(esc(c.intro), alignOf('intro'), { heading: 20, image: 14 }[above] || (above ? 48 : 14)) : ''),
-        body: () => message('body', c.body),
-        discount: () => discountBox(discount, c.discountNote, alignOf('discount')),
-        products: () => productGrid(products, c.productsTitle),
-        button: () => (c.ctaLabel ? buttonRow({ label: c.ctaLabel, href: siteLink(c.ctaLink) }, alignOf('button')) : ''),
+        heading: (top) => (c.heading ? headingRow(c.heading, alignOf('heading'), top) : ''),
+        intro: (top) => (c.intro ? introRow(esc(c.intro), alignOf('intro'), top) : ''),
+        body: message('body', c.body),
+        discount: (top) => discountBox(discount, c.discountNote, alignOf('discount'), top),
+        products: (top) => productGrid(products, c.productsTitle, top),
+        button: (top) => (c.ctaLabel ? buttonRow({ label: c.ctaLabel, href: siteLink(c.ctaLink) }, alignOf('button'), top) : ''),
     };
-    for (const t of c.texts || []) boxes[t.id] = () => message(t.id, t.text);
+    for (const t of c.texts || []) boxes[t.id] = message(t.id, t.text);
 
+    const tops = {};
     let above = null;
     const body = order.map((box) => {
-        const rows = boxes[box]?.(above) || '';
-        if (rows) above = box;
-        return rows;
+        const usual = topOf(box, above);
+        const y = c.shift?.[box]?.y || 0;
+        const rows = boxes[box]?.(Math.max(0, usual + y));
+        if (!rows) return '';
+        above = box;
+        tops[box] = usual;
+        // The phone design has its own, smaller space above the products.
+        if (box === 'products' && y) css.push(`.m-np-h { padding-top:${Math.max(0, 40 + y)}px !important; }`);
+        const placed = sideways(box, rows);
+        return mark ? `<tbody data-box="${box}">${placed}</tbody>` : placed;
     }).join('');
 
     const html = shell({
         title: c.subject || c.heading,
         preheader: c.preheader,
         body,
-        extraCss: NEWSLETTER_CSS,
+        extraCss: css.length ? `${NEWSLETTER_CSS}@media only screen and (max-width: 480px) {\n  ${css.join('\n  ')}\n}\n` : NEWSLETTER_CSS,
         footerNote: `<span class="c-m" style="color:#8a8a8a;font-size:8px;line-height:15px;">YOU SIGNED UP FOR NEWS FROM MORBEI.</span><br>`
             + `<a href="${esc(unsubscribeUrl)}" class="c-m" style="color:#8a8a8a;font-size:8px;text-decoration:underline;">UNSUBSCRIBE</a>`,
     });
     return {
         subject: c.subject,
+        tops,
         html: c.background ? onBackground(html, c) : html,
     };
 }

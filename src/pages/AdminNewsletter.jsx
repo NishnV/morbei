@@ -81,6 +81,29 @@ const BOXES = {
 };
 const MAX_TEXTS = 5;
 
+/** How far each may go sideways, in percent of the width, as the server allows. */
+const SIDEWAYS = { left: [0, 60], center: [-30, 30], right: [-60, 0] };
+const canAlign = (box) => !['image', 'products'].includes(box);
+const orderOf = (c) => c.order || [...Object.keys(BOXES), ...(c.texts || []).map((t) => t.id)];
+const clamp = (v, [min, max]) => Math.min(max, Math.max(min, Math.round(v)));
+
+/**
+ * The content with one box moved a little. The box below gives up or takes the
+ * same space, so everything else stays where it is until there is none left.
+ */
+const shifted = (c, box, dx, dy, tops) => {
+    if (tops[box] == null) return c;
+    const at = (b) => c.shift?.[b] || { x: 0, y: 0 };
+    const down = (b, by) => clamp(at(b).y + by, [-Math.min(70, tops[b]), 300]);
+    const y = down(box, dy);
+    const x = canAlign(box) ? clamp(at(box).x + dx, SIDEWAYS[c.align?.[box] || 'center']) : 0;
+    const shift = { ...c.shift, [box]: { x, y } };
+    const order = orderOf(c);
+    const below = order.slice(order.indexOf(box) + 1).find((b) => tops[b] != null);
+    if (below) shift[below] = { ...at(below), y: down(below, at(box).y - y) };
+    return { ...c, shift };
+};
+
 const when = (iso) => (iso
     ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
     : '—');
@@ -162,7 +185,7 @@ const Field = ({ label, hint, children }) => (
 );
 
 /** One movable part of the email: a row to drag, opened to edit. */
-const Box = ({ id, name, summary, open, editable, align, onToggle, onAlign, onMove, first, last, onRemove, dragging, onGrab, children }) => (
+const Box = ({ id, name, summary, open, editable, align, onToggle, onAlign, onMove, onNudge, onReset, first, last, onRemove, dragging, onGrab, children }) => (
     <div className={`nl-box${dragging ? ' is-dragging' : ''}`} data-box={id}>
         <div className="nl-box-head">
             {editable && (
@@ -192,6 +215,18 @@ const Box = ({ id, name, summary, open, editable, align, onToggle, onAlign, onMo
                                 <button type="button" key={a} className={`dash-range-btn${align === a ? ' is-active' : ''}`}
                                     aria-pressed={align === a} onClick={() => onAlign(a)}>{a === 'center' ? 'CENTRE' : a.toUpperCase()}</button>
                             ))}
+                        </div>
+                    </div>
+                )}
+                {onNudge && (
+                    <div className="nl-field">
+                        <span className="nl-label">MOVE A LITTLE</span>
+                        <div className="dash-range">
+                            <button type="button" className="dash-range-btn" onClick={() => onNudge(0, -4)} aria-label={`Move ${name} up a little`}>▲</button>
+                            <button type="button" className="dash-range-btn" onClick={() => onNudge(0, 4)} aria-label={`Move ${name} down a little`}>▼</button>
+                            {onAlign && <button type="button" className="dash-range-btn" onClick={() => onNudge(-1, 0)} aria-label={`Move ${name} left a little`}>◀</button>}
+                            {onAlign && <button type="button" className="dash-range-btn" onClick={() => onNudge(1, 0)} aria-label={`Move ${name} right a little`}>▶</button>}
+                            {onReset && <button type="button" className="dash-range-btn" onClick={onReset}>RESET</button>}
                         </div>
                     </div>
                 )}
@@ -340,7 +375,7 @@ const Editor = ({ token, id, onClose }) => {
     };
 
     const texts = content.texts || [];
-    const order = content.order || [...Object.keys(BOXES), ...texts.map((t) => t.id)];
+    const order = orderOf(content);
     const place = (box, to) => {
         const next = order.filter((b) => b !== box);
         next.splice(to, 0, box);
@@ -377,6 +412,54 @@ const Editor = ({ token, id, onClose }) => {
         setOpenBox(box);
     };
     const removeText = (box) => patch({ texts: texts.filter((t) => t.id !== box), order: order.filter((b) => b !== box) });
+
+    /** Lets the boxes be moved with the mouse in the preview; on a touch screen it has to scroll. */
+    const dragInPreview = (doc) => {
+        const { tops } = preview;
+        const style = doc.createElement('style');
+        style.textContent = '[data-box] { cursor: grab; user-select: none; -webkit-user-select: none; } [data-box]:hover, [data-box].moving { outline: 1px dashed #8a8a8a; outline-offset: -1px; }';
+        doc.head.append(style);
+        doc.addEventListener('click', (e) => e.preventDefault());
+        doc.addEventListener('dragstart', (e) => e.preventDefault());
+        // What this preview shows, so that a second drag before it is redrawn starts from there.
+        let shown = content;
+        doc.querySelectorAll('[data-box]').forEach((el) => {
+            const { box } = el.dataset;
+            // A phone shows half the sideways distance.
+            const percent = (100 / el.parentElement.offsetWidth) * (doc.documentElement.clientWidth <= 480 ? 2 : 1);
+            const drawn = content.shift?.[box] || { x: 0, y: 0 };
+            el.addEventListener('pointerdown', (down) => {
+                if (down.button !== 0 || down.pointerType === 'touch') return;
+                down.preventDefault();
+                el.setPointerCapture(down.pointerId);
+                const before = shown;
+                let by = null;
+                const move = (e) => {
+                    const dx = e.clientX - down.clientX;
+                    const dy = e.clientY - down.clientY;
+                    if (!by && Math.hypot(dx, dy) < 4) return;
+                    by = [dx * percent, dy];
+                    el.classList.add('moving');
+                    shown = shifted(before, box, ...by, tops);
+                    const now = shown.shift[box];
+                    el.style.transform = `translate(${(now.x - drawn.x) / percent}px, ${now.y - drawn.y}px)`;
+                };
+                const drop = () => {
+                    el.removeEventListener('pointermove', move);
+                    el.removeEventListener('pointerup', drop);
+                    el.removeEventListener('pointercancel', drop);
+                    el.classList.remove('moving');
+                    setOpenBox(box);
+                    if (!by) return;
+                    setSaveState('unsaved');
+                    setContent((c) => shifted(c, box, ...by, tops));
+                };
+                el.addEventListener('pointermove', move);
+                el.addEventListener('pointerup', drop);
+                el.addEventListener('pointercancel', drop);
+            });
+        });
+    };
 
     const upload = async (what, file, then) => {
         setUploading(what);
@@ -627,7 +710,7 @@ const Editor = ({ token, id, onClose }) => {
                         ) : <p className="nl-hint">Upload an upright picture. Plain, soft ones keep the text easy to read.</p>}
 
                         <h2 className="dash-subtitle">BOXES</h2>
-                        {editable && <p className="nl-hint nl-boxes-hint">Drag a box by its dots, or use the arrows. Click its name to edit it.</p>}
+                        {editable && <p className="nl-hint nl-boxes-hint">Drag a box by its dots, or use the arrows. Click its name to edit it. To move one a little, drag it in the preview.</p>}
                         {order.map((box, i) => {
                             const text = texts.find((t) => t.id === box);
                             return (
@@ -635,7 +718,14 @@ const Editor = ({ token, id, onClose }) => {
                                     editable={editable} open={!editable || openBox === box}
                                     onToggle={() => setOpenBox(openBox === box ? '' : box)}
                                     align={content.align?.[box] || 'center'}
-                                    onAlign={['image', 'products'].includes(box) ? null : (a) => patch({ align: { ...content.align, [box]: a } })}
+                                    onAlign={canAlign(box) ? (a) => patch({
+                                        align: { ...content.align, [box]: a },
+                                        shift: { ...content.shift, [box]: { x: 0, y: content.shift?.[box]?.y || 0 } },
+                                    }) : null}
+                                    onNudge={editable && preview?.tops?.[box] != null
+                                        ? (dx, dy) => { setSaveState('unsaved'); setContent((c) => shifted(c, box, dx, dy, preview.tops)); } : null}
+                                    onReset={(content.shift?.[box]?.x || content.shift?.[box]?.y)
+                                        ? () => patch({ shift: { ...content.shift, [box]: { x: 0, y: 0 } } }) : null}
                                     first={i === 0} last={i === order.length - 1} onMove={(d) => place(box, i + d)}
                                     onRemove={text && (() => removeText(box))}
                                     dragging={dragging === box} onGrab={() => grab(box)}>
@@ -755,7 +845,9 @@ const Editor = ({ token, id, onClose }) => {
                             style={{ height: frameHeight }}
                             onLoad={(e) => {
                                 const doc = e.currentTarget.contentDocument;
-                                if (doc) setFrameHeight(Math.max(600, doc.documentElement.scrollHeight + 20));
+                                if (!doc) return;
+                                setFrameHeight(Math.max(600, doc.documentElement.scrollHeight + 20));
+                                if (editable) dragInPreview(doc);
                             }}
                         />
                     ) : <p className="dash-note">RENDERING…</p>}
