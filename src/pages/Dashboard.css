@@ -564,7 +564,9 @@
 .nl-progress span { display: block; height: 100%; background: #fff; transition: width 0.4s; }
 
 .nl-preview { position: sticky; top: 116px; display: flex; flex-direction: column; gap: 1rem; align-items: center; min-width: 0; }
-.nl-frame { border: 0.5px solid rgba(255, 255, 255, 0.15); background: #0a0a0a; display: block; max-width: 100%; }
+/* To be looked at only: a click would follow the email's links inside the frame. */
+.nl-frame { pointer-events: none; border: 0.5px solid rgba(255, 255, 255, 0.15); background: #0a0a0a; display: block; max-width: 100%; }
+.nl-stage { width: 100%; display: flex; justify-content: center; user-select: none; -webkit-user-select: none; }
 .nl-frame--desktop { width: 100%; }
 .nl-frame--phone { width: 375px; }
 

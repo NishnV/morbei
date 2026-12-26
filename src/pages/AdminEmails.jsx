@@ -98,6 +98,7 @@ const AdminEmails = ({ token }) => {
                             className={`nl-frame nl-frame--${device}`}
                             srcDoc={shown.html}
                             sandbox="allow-same-origin"
+                            tabIndex={-1}
                             style={{ height: frameHeight, ...(chosen?.store ? { background: '#fff' } : {}) }}
                             onLoad={(e) => {
                                 const body = e.currentTarget.contentDocument?.body;

@@ -286,6 +286,16 @@ const Editor = ({ token, id, onClose }) => {
     const [uploading, setUploading] = useState('');
     const [backgrounds, setBackgrounds] = useState([]);
 
+    const drawn = useRef(null);
+    const picked = useRef('');
+    const held = useRef(false);
+    // Keeps the page still while a finger moves a box. React's own touch handlers cannot.
+    const holdPage = useCallback((stage) => {
+        const hold = (e) => { if (held.current) e.preventDefault(); };
+        stage.addEventListener('touchstart', hold, { passive: false });
+        return () => stage.removeEventListener('touchstart', hold);
+    }, []);
+
     const savedJson = useRef('');
     const editable = campaign?.status === 'draft';
 
@@ -456,57 +466,90 @@ const Editor = ({ token, id, onClose }) => {
     };
     const removeText = (box) => patch({ texts: texts.filter((t) => t.id !== box), order: order.filter((b) => b !== box) });
 
-    /** Lets the boxes be moved with the mouse in the preview; on a touch screen it has to scroll. */
-    const dragInPreview = (doc) => {
-        const { tops } = preview;
+    /*
+     * Moving a box in the preview. The frame takes no clicks of its own
+     * (.nl-frame): Safari runs no handlers inside a sandboxed one, and there a
+     * click on a photo used to follow its link and leave the frame black. So
+     * the frame is only looked at, and the pointer is followed from outside.
+     *
+     * With a finger, a tap picks a box and the next drag moves it. Anywhere
+     * else, dragging scrolls the page as usual.
+     */
+    const showPreview = (doc) => {
+        // `now` is ahead of `was`, what is drawn, when a second drag comes before it is redrawn.
+        drawn.current = { doc, was: content, now: content, tops: preview.tops };
         const style = doc.createElement('style');
-        style.textContent = '[data-box] { cursor: grab; user-select: none; -webkit-user-select: none; } [data-box]:hover, [data-box].moving { outline: 1px dashed #8a8a8a; outline-offset: -1px; }';
+        style.textContent = 'html { overflow: hidden; } .over, .picked { outline: 1px dashed #8a8a8a; outline-offset: -1px; }';
         doc.head.append(style);
-        doc.addEventListener('click', (e) => e.preventDefault());
-        doc.addEventListener('dragstart', (e) => e.preventDefault());
-        doc.addEventListener('keydown', (e) => {
-            if (!isUndoKey(e)) return;
-            e.preventDefault();
-            window.dispatchEvent(new KeyboardEvent('keydown', e));
+        mark('picked', picked.current);
+    };
+    const mark = (name, box) => drawn.current?.doc.querySelectorAll('[data-box]')
+        .forEach((el) => el.classList.toggle(name, el.dataset.box === box));
+    const boxAt = (e) => {
+        const frame = e.currentTarget.querySelector('iframe');
+        const { left, top } = frame.getBoundingClientRect();
+        const x = e.clientX - left - frame.clientLeft;
+        const y = e.clientY - top - frame.clientTop;
+        return [...(drawn.current?.doc.querySelectorAll('[data-box]') || [])].find((el) => {
+            const r = el.getBoundingClientRect();
+            return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
         });
-        // What this preview shows, so that a second drag before it is redrawn starts from there.
-        let shown = content;
-        doc.querySelectorAll('[data-box]').forEach((el) => {
-            const { box } = el.dataset;
-            // A phone shows half the sideways distance.
-            const percent = (100 / el.parentElement.offsetWidth) * (doc.documentElement.clientWidth <= 480 ? 2 : 1);
-            const drawn = content.shift?.[box] || { x: 0, y: 0 };
-            el.addEventListener('pointerdown', (down) => {
-                if (down.button !== 0 || down.pointerType === 'touch') return;
-                down.preventDefault();
-                el.setPointerCapture(down.pointerId);
-                const before = shown;
-                let by = null;
-                const move = (e) => {
-                    const dx = e.clientX - down.clientX;
-                    const dy = e.clientY - down.clientY;
-                    if (!by && Math.hypot(dx, dy) < 4) return;
-                    by = [dx * percent, dy];
-                    el.classList.add('moving');
-                    shown = shifted(before, box, ...by, tops);
-                    const now = shown.shift[box];
-                    el.style.transform = `translate(${(now.x - drawn.x) / percent}px, ${now.y - drawn.y}px)`;
-                };
-                const drop = () => {
-                    el.removeEventListener('pointermove', move);
-                    el.removeEventListener('pointerup', drop);
-                    el.removeEventListener('pointercancel', drop);
-                    el.classList.remove('moving');
-                    setOpenBox(box);
-                    if (!by) return;
-                    setSaveState('unsaved');
-                    setContent((c) => shifted(c, box, ...by, tops));
-                };
-                el.addEventListener('pointermove', move);
-                el.addEventListener('pointerup', drop);
-                el.addEventListener('pointercancel', drop);
-            });
+    };
+    const pick = (box) => { picked.current = box; mark('picked', box); };
+    const follow = (stage, onMove, onEnd) => {
+        const end = (e) => {
+            stage.removeEventListener('pointermove', onMove);
+            stage.removeEventListener('pointerup', end);
+            stage.removeEventListener('pointercancel', end);
+            onEnd(e.type === 'pointercancel');
+        };
+        stage.addEventListener('pointermove', onMove);
+        stage.addEventListener('pointerup', end);
+        stage.addEventListener('pointercancel', end);
+    };
+    const grabInPreview = (down) => {
+        if (!editable || down.button !== 0 || !down.isPrimary) return;
+        const stage = down.currentTarget;
+        const el = boxAt(down);
+        const box = el?.dataset.box || '';
+        const finger = down.pointerType === 'touch';
+        if (finger && (!box || picked.current !== box)) {
+            follow(stage, () => {}, (scrolled) => { if (!scrolled) pick(box); });
+            return;
+        }
+        if (!box) return;
+
+        held.current = true;
+        stage.setPointerCapture(down.pointerId);
+        const { doc, was, now: before, tops } = drawn.current;
+        // A phone shows half the sideways distance.
+        const percent = (100 / el.parentElement.offsetWidth) * (doc.documentElement.clientWidth <= 480 ? 2 : 1);
+        const from = was.shift?.[box] || { x: 0, y: 0 };
+        let by = null;
+        follow(stage, (e) => {
+            const dx = e.clientX - down.clientX;
+            const dy = e.clientY - down.clientY;
+            if (!by && Math.hypot(dx, dy) < 4) return;
+            by = [dx * percent, dy];
+            const now = shifted(before, box, ...by, tops);
+            const to = now.shift?.[box] || from;
+            el.style.transform = `translate(${(to.x - from.x) / percent}px, ${to.y - from.y}px)`;
+            if (drawn.current.doc === doc) drawn.current.now = now;
+        }, () => {
+            held.current = false;
+            // On a phone the boxes are above the preview, so opening one would push it away.
+            if (!finger) setOpenBox(box);
+            else if (!by) pick('');
+            if (!by) return;
+            setSaveState('unsaved');
+            setContent((c) => shifted(c, box, ...by, tops));
         });
+    };
+    const hoverPreview = (e) => {
+        if (!editable || held.current || e.pointerType === 'touch') return;
+        const box = boxAt(e)?.dataset.box || '';
+        mark('over', box);
+        e.currentTarget.style.cursor = box ? 'grab' : '';
     };
 
     const upload = async (what, file, then) => {
@@ -764,7 +807,7 @@ const Editor = ({ token, id, onClose }) => {
                         ) : <p className="nl-hint">Upload an upright picture. Plain, soft ones keep the text easy to read.</p>}
 
                         <h2 className="dash-subtitle">BOXES</h2>
-                        {editable && <p className="nl-hint nl-boxes-hint">Drag a box by its dots, or use the arrows. Click its name to edit it. To move one a little, drag it in the preview.</p>}
+                        {editable && <p className="nl-hint nl-boxes-hint">Drag a box by its dots, or use the arrows. Click its name to edit it. To move one a little, drag it in the preview (with a finger, tap it first).</p>}
                         {order.map((box, i) => {
                             const text = texts.find((t) => t.id === box);
                             return (
@@ -890,25 +933,28 @@ const Editor = ({ token, id, onClose }) => {
                         ))}
                     </div>
                     {preview ? (
-                        <iframe
-                            key={device}
-                            title="Newsletter preview"
-                            className={`nl-frame nl-frame--${device}`}
-                            srcDoc={preview.html}
-                            sandbox="allow-same-origin"
-                            style={{ height: frameHeight + 1 /* its border */ }}
-                            onLoad={(e) => {
-                                const doc = e.currentTarget.contentDocument;
-                                if (!doc) return;
-                                // Exactly as tall as the email, and again when its fonts or pictures arrive.
-                                // The document itself is never shorter than the frame, so it cannot say.
-                                new ResizeObserver(() => {
-                                    const height = Math.floor(doc.body?.getBoundingClientRect().height || 0);
-                                    if (height && doc.defaultView) setFrameHeight(height);
-                                }).observe(doc.body);
-                                if (editable) dragInPreview(doc);
-                            }}
-                        />
+                        <div className="nl-stage" ref={holdPage} onPointerDown={grabInPreview} onPointerMove={hoverPreview} onPointerLeave={() => mark('over', '')}>
+                            <iframe
+                                key={device}
+                                title="Newsletter preview"
+                                className={`nl-frame nl-frame--${device}`}
+                                srcDoc={preview.html}
+                                sandbox="allow-same-origin"
+                                tabIndex={-1}
+                                style={{ height: frameHeight + 1 /* its border */ }}
+                                onLoad={(e) => {
+                                    const doc = e.currentTarget.contentDocument;
+                                    if (!doc) return;
+                                    // Exactly as tall as the email, and again when its fonts or pictures arrive.
+                                    // The document itself is never shorter than the frame, so it cannot say.
+                                    new ResizeObserver(() => {
+                                        const height = Math.floor(doc.body?.getBoundingClientRect().height || 0);
+                                        if (height && doc.defaultView) setFrameHeight(height);
+                                    }).observe(doc.body);
+                                    showPreview(doc);
+                                }}
+                            />
+                        </div>
                     ) : <p className="dash-note">RENDERING…</p>}
                 </div>
             </div>
