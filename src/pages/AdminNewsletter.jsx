@@ -896,11 +896,16 @@ const Editor = ({ token, id, onClose }) => {
                             className={`nl-frame nl-frame--${device}`}
                             srcDoc={preview.html}
                             sandbox="allow-same-origin"
-                            style={{ height: frameHeight }}
+                            style={{ height: frameHeight + 1 /* its border */ }}
                             onLoad={(e) => {
                                 const doc = e.currentTarget.contentDocument;
                                 if (!doc) return;
-                                setFrameHeight(Math.max(600, doc.documentElement.scrollHeight + 20));
+                                // Exactly as tall as the email, and again when its fonts or pictures arrive.
+                                // The document itself is never shorter than the frame, so it cannot say.
+                                new ResizeObserver(() => {
+                                    const height = Math.floor(doc.body?.getBoundingClientRect().height || 0);
+                                    if (height && doc.defaultView) setFrameHeight(height);
+                                }).observe(doc.body);
                                 if (editable) dragInPreview(doc);
                             }}
                         />
