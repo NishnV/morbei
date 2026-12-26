@@ -65,6 +65,10 @@ export function normalizeContent(raw = {}) {
     // that putting another photo in its place ends it.
     if (c.heroImage && raw.clearImage === c.heroImage) c.clearImage = c.heroImage;
 
+    // The same for chosen products: a cut-out photo to show instead of the shop's.
+    const cut = c.products.filter((id) => isNewsletterPhoto(raw.cutouts?.[id]));
+    if (cut.length) c.cutouts = Object.fromEntries(cut.map((id) => [id, raw.cutouts[id]]));
+
     // The layout is kept only where it is not the usual one, so a newsletter
     // that never touched it still hashes as it did before there was one.
     const texts = new Map();
@@ -90,6 +94,11 @@ export function normalizeContent(raw = {}) {
         return x || y ? [[b, { x, y }]] : [];
     });
     if (shifted.length) c.shift = Object.fromEntries(shifted);
+
+    // In percent of the usual. Keep in step with SIZES in src/pages/AdminNewsletter.jsx.
+    const sized = ['image', 'products']
+        .map((b) => [b, within(raw.size?.[b] ?? 100, [50, 135])]).filter(([, size]) => size !== 100);
+    if (sized.length) c.size = Object.fromEntries(sized);
 
     if (isNewsletterPhoto(raw.background)) {
         c.background = raw.background;
@@ -186,7 +195,7 @@ export async function resolveContent(content) {
                 else {
                     if (!p.image) warnings.push(`${p.title} has no photo.`);
                     if (!p.inStock) warnings.push(`${p.title} is out of stock.`);
-                    products.push(p);
+                    products.push(c.cutouts?.[id] ? { ...p, cutout: c.cutouts[id] } : p);
                 }
             }
         } catch (err) {

@@ -55,18 +55,19 @@ async function upload(file, sign) {
 export const uploadProductPhoto = (file, token) => upload(file, () => adminAPI.products.signPhoto(token));
 export const uploadNewsletterPhoto = (file, token) => upload(file, () => adminAPI.newsletter.signPhoto(token));
 
+async function opened(src) {
+    const picture = new Image();
+    picture.crossOrigin = 'anonymous';
+    picture.src = src;
+    await picture.decode();
+    return picture;
+}
+
 /**
  * The same photo with its plain background cut away, as a new upload. One that
  * is see-through already comes back as it is.
  */
 export async function clearNewsletterPhoto(url, token) {
-    const opened = async (src) => {
-        const picture = new Image();
-        picture.crossOrigin = 'anonymous';
-        picture.src = src;
-        await picture.decode();
-        return picture;
-    };
     // The file itself, since a copy in another size takes the storage several
     // seconds to make. A copy only for a kind this browser cannot open.
     const picture = await opened(url)
@@ -81,6 +82,25 @@ export async function clearNewsletterPhoto(url, token) {
     canvas.getContext('2d').putImageData(new ImageData(cut.data, cut.width, cut.height), 0, 0);
     const file = new File([await saved(canvas, 'image/png')], 'cutout.png', { type: 'image/png' });
     return (await uploadNewsletterPhoto(file, token)).url;
+}
+
+/**
+ * The first of a product's photos with a plain background, cut out: its main one
+ * is usually on a model, and the flat one further down. Each is tried small
+ * first, which is quick. As a new upload, so the shop's own stay as they are.
+ */
+export async function clearProductPhoto(urls, token) {
+    for (const url of urls) {
+        const picture = await opened(thumb(url, 200)).catch(() => null);
+        if (!picture) continue;
+        const small = pixels(drawn(picture, picture.naturalWidth, picture.naturalHeight));
+        const clear = isClear(small);
+        if (!clear && !cutOut(small)) continue;
+        if (!clear) return clearNewsletterPhoto(url, token);
+        const file = new File([await (await fetch(url)).blob()], 'cutout.png', { type: 'image/png' });
+        return (await uploadNewsletterPhoto(file, token)).url;
+    }
+    throw new Error('no plain background in any of its photos');
 }
 export const uploadSitePhoto = (file, token) => upload(file, () => adminAPI.sitePhotos.sign(token));
 
@@ -120,10 +140,7 @@ export async function uploadSiteVideo(file, token) {
  * file it can upload.
  */
 export async function groundOf(url) {
-    const picture = new Image();
-    picture.crossOrigin = 'anonymous';
-    picture.src = thumb(url, 200);
-    await picture.decode();
+    const picture = await opened(thumb(url, 200));
     const { data, width: w, height: h } = pixels(drawn(picture, picture.naturalWidth, picture.naturalHeight));
     const average = (from, to) => {
         const rgb = [0, 0, 0];

@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { adminAPI } from '../lib/api';
-import { clearNewsletterPhoto, groundOf, thumb, uploadNewsletterPhoto } from '../lib/productPhotos';
+import { clearNewsletterPhoto, clearProductPhoto, groundOf, thumb, uploadNewsletterPhoto } from '../lib/productPhotos';
 
 /**
  * The newsletter composer.
@@ -84,6 +84,9 @@ const MAX_TEXTS = 5;
 /** How far each may go sideways, in percent of the width, as the server allows. */
 const SIDEWAYS = { left: [0, 60], center: [-30, 30], right: [-60, 0] };
 const canAlign = (box) => !['image', 'products'].includes(box);
+/** Boxes with pictures in them, which can be made larger or smaller, in percent of the usual. */
+const SIZES = [50, 135];
+const PICTURES = { image: '.m-hero', products: '.m-np-img' };
 const orderOf = (c) => c.order || [...Object.keys(BOXES), ...(c.texts || []).map((t) => t.id)];
 const clamp = (v, [min, max]) => Math.min(max, Math.max(min, Math.round(v)));
 
@@ -113,6 +116,13 @@ const shifted = (c, box, dx, dy, tops) => {
     const below = order.slice(order.indexOf(box) + 1).find((b) => tops[b] != null);
     if (below) shift[below] = { ...at(below), y: down(below, at(box).y - y) };
     return { ...c, shift };
+};
+
+/** The content with the pictures in one box at another size. */
+const resized = (c, box, percent) => {
+    const { [box]: _, ...others } = c.size || {};
+    const to = clamp(percent, SIZES);
+    return { ...c, size: to === 100 ? others : { ...others, [box]: to } };
 };
 
 const when = (iso) => (iso
@@ -211,7 +221,7 @@ const Field = ({ label, hint, children }) => (
 );
 
 /** One movable part of the email: a row to drag, opened to edit. */
-const Box = ({ id, name, summary, open, editable, align, onToggle, onAlign, onMove, onNudge, onReset, first, last, onRemove, dragging, onGrab, children }) => (
+const Box = ({ id, name, summary, open, editable, align, onToggle, onAlign, onMove, onNudge, onReset, size, onSize, first, last, onRemove, dragging, onGrab, children }) => (
     <div className={`nl-box${dragging ? ' is-dragging' : ''}`} data-box={id}>
         <div className="nl-box-head">
             {editable && (
@@ -242,6 +252,18 @@ const Box = ({ id, name, summary, open, editable, align, onToggle, onAlign, onMo
                                     aria-pressed={align === a} onClick={() => onAlign(a)}>{a === 'center' ? 'CENTRE' : a.toUpperCase()}</button>
                             ))}
                         </div>
+                    </div>
+                )}
+                {onSize && (
+                    <div className="nl-field">
+                        <span className="nl-label">SIZE</span>
+                        <div className="dash-range">
+                            <button type="button" className="dash-range-btn" disabled={size <= SIZES[0]} onClick={() => onSize(size - 5)} aria-label={`Make ${name} smaller`}>−</button>
+                            <button type="button" className="dash-range-btn" disabled={size >= SIZES[1]} onClick={() => onSize(size + 5)} aria-label={`Make ${name} larger`}>+</button>
+                            <span className="nl-size">{size}%</span>
+                            {size !== 100 && <button type="button" className="dash-range-btn" onClick={() => onSize(100)}>USUAL SIZE</button>}
+                        </div>
+                        {id === 'products' && <span className="nl-hint">Over 100% they go one under another, as two no longer fit side by side. A phone has room for about 110%.</span>}
                     </div>
                 )}
                 {onNudge && (
@@ -306,6 +328,7 @@ const Editor = ({ token, id, onClose }) => {
     const drawn = useRef(null);
     const picked = useRef('');
     const held = useRef(false);
+    const resizedAt = useRef(null);
     // Keeps the page still while a finger moves a box. React's own touch handlers cannot.
     const holdPage = useCallback((stage) => {
         const hold = (e) => { if (held.current) e.preventDefault(); };
@@ -315,6 +338,17 @@ const Editor = ({ token, id, onClose }) => {
 
     const savedJson = useRef('');
     const editable = campaign?.status === 'draft';
+
+    // The preview sticks while the page scrolls, so when a resize makes the email
+    // longer or shorter it slides. Scroll it back to where the photo was let go.
+    useLayoutEffect(() => {
+        const { box, top, time } = resizedAt.current || {};
+        const el = drawn.current?.doc.querySelector(`[data-box="${box}"]`);
+        if (!el || Date.now() - time > 5000) return;
+        resizedAt.current = null;
+        const now = el.getBoundingClientRect().top + document.querySelector('.nl-frame').getBoundingClientRect().top;
+        window.scrollBy({ top: now - top, behavior: 'instant' });
+    }, [frameHeight]);
 
     // Load the campaign once.
     useEffect(() => {
@@ -500,17 +534,49 @@ const Editor = ({ token, id, onClose }) => {
      *
      * With a finger, a tap picks a box and the next drag moves it. Anywhere
      * else, dragging scrolls the page as usual.
+     *
+     * A picture in the box has a handle in its corner, which makes it larger or
+     * smaller. The handles are drawn in the frame but, like the rest, only
+     * looked at there.
      */
     const showPreview = (doc) => {
         // `now` is ahead of `was`, what is drawn, when a second drag comes before it is redrawn.
         drawn.current = { doc, was: content, now: content, tops: preview.tops };
         const style = doc.createElement('style');
-        style.textContent = 'html { overflow: hidden; } .over, .picked { outline: 1px dashed #8a8a8a; outline-offset: -1px; }';
+        style.textContent = 'html { overflow: hidden; } .over, .picked { outline: 1px dashed #8a8a8a; outline-offset: -1px; }'
+            + '.grip { position: absolute; z-index: 9; box-sizing: border-box; width: 18px; height: 18px; margin: -20px 0 0 -20px; background: #fff; border: 1px solid #0a0a0a; border-radius: 50%; }'
+            + '.grip b { position: absolute; right: 22px; bottom: 0; padding: 2px 6px; background: #0a0a0a; color: #fff; font: 11px/14px sans-serif; }';
         doc.head.append(style);
         mark('picked', picked.current);
     };
-    const mark = (name, box) => drawn.current?.doc.querySelectorAll('[data-box]')
-        .forEach((el) => el.classList.toggle(name, el.dataset.box === box));
+    const mark = (name, box) => {
+        const doc = drawn.current?.doc;
+        if (!doc?.body) return;
+        doc.querySelectorAll('[data-box]').forEach((el) => el.classList.toggle(name, el.dataset.box === box));
+        doc.querySelectorAll('.grip').forEach((el) => el.remove());
+        doc.querySelectorAll('.over, .picked').forEach((el) => {
+            const pictures = PICTURES[el.dataset.box];
+            if (!editable || !pictures) return;
+            el.querySelectorAll(pictures).forEach((picture) => {
+                const r = picture.getBoundingClientRect();
+                const grip = doc.createElement('div');
+                grip.className = 'grip';
+                grip.style.left = `${r.right}px`;
+                grip.style.top = `${r.bottom}px`;
+                grip.picture = picture;
+                doc.body.append(grip);
+            });
+        });
+    };
+    /** The handle under the pointer; a finger does not have to be exact. */
+    const gripAt = (e) => {
+        const { left, top } = e.currentTarget.querySelector('iframe').getBoundingClientRect();
+        const near = e.pointerType === 'touch' ? 26 : 13;
+        return [...(drawn.current?.doc.querySelectorAll('.grip') || [])].find((grip) => {
+            const r = grip.getBoundingClientRect();
+            return Math.abs(e.clientX - left - r.left - r.width / 2) <= near && Math.abs(e.clientY - top - r.top - r.height / 2) <= near;
+        });
+    };
     const boxAt = (e) => {
         const frame = e.currentTarget.querySelector('iframe');
         const { left, top } = frame.getBoundingClientRect();
@@ -544,10 +610,48 @@ const Editor = ({ token, id, onClose }) => {
             return;
         }
         if (!box) return;
+        if (!finger) mark('over', box);
 
         held.current = true;
         stage.setPointerCapture(down.pointerId);
         const { doc, was, now: before, tops } = drawn.current;
+        const grip = gripAt(down);
+        if (grip) {
+            const { width, height } = grip.picture.getBoundingClientRect();
+            const label = doc.createElement('b');
+            grip.append(label);
+            // Products are never wider than the screen, so on a phone they can be smaller than asked for.
+            const usual = box !== 'products' ? 0 : doc.documentElement.clientWidth <= 480 ? 232 : 360;
+            const shown = (c, wide) => Math.min(c.size?.[box] || 100, usual ? Math.round((wide / usual) * 100) : Infinity);
+            const start = shown(before, width);
+            const drawnAt = shown(was, grip.picture.offsetWidth);
+            let to = start;
+            follow(stage, (e) => {
+                // Pictures grow from the middle of their top edge, so the corner
+                // moves by half the width. How far along that line it is now:
+                const along = ((e.clientX - down.clientX) * (width / 2) + (e.clientY - down.clientY) * height) / ((width / 2) ** 2 + height ** 2);
+                to = clamp(start * (1 + along), SIZES);
+                if (Math.abs(to - 100) <= 2) to = 100;
+                el.querySelectorAll(PICTURES[box]).forEach((picture) => {
+                    picture.style.transformOrigin = 'top center';
+                    picture.style.transform = `scale(${to / drawnAt})`;
+                });
+                const r = grip.picture.getBoundingClientRect();
+                grip.style.left = `${r.right}px`;
+                grip.style.top = `${r.bottom}px`;
+                label.textContent = `${to}%`;
+                if (drawn.current.doc === doc) drawn.current.now = resized(before, box, to);
+            }, () => {
+                held.current = false;
+                label.remove();
+                if (to === start) return;
+                const top = el.getBoundingClientRect().top + stage.querySelector('iframe').getBoundingClientRect().top;
+                resizedAt.current = { box, top, time: Date.now() };
+                setSaveState('unsaved');
+                setContent((c) => resized(c, box, to));
+            });
+            return;
+        }
         // A phone shows half the sideways distance.
         const percent = (100 / el.parentElement.offsetWidth) * (doc.documentElement.clientWidth <= 480 ? 2 : 1);
         const from = was.shift?.[box] || { x: 0, y: 0 };
@@ -574,8 +678,11 @@ const Editor = ({ token, id, onClose }) => {
     const hoverPreview = (e) => {
         if (!editable || held.current || e.pointerType === 'touch') return;
         const box = boxAt(e)?.dataset.box || '';
-        mark('over', box);
-        e.currentTarget.style.cursor = box ? 'grab' : '';
+        if (drawn.current?.over !== box) {
+            if (drawn.current) drawn.current.over = box;
+            mark('over', box);
+        }
+        e.currentTarget.style.cursor = gripAt(e) ? 'nwse-resize' : box ? 'grab' : '';
     };
 
     const upload = async (what, file, then) => {
@@ -607,6 +714,28 @@ const Editor = ({ token, id, onClose }) => {
     };
     // Whole when it is a small drawing on a plain ground; a full picture fills.
     const usual = ({ fill, whole }) => (whole?.rooms[0] <= 60 ? whole : fill);
+    /** One after another, and each shown as soon as it is done. */
+    const clearProducts = async (ids) => {
+        setUploading('products');
+        setUncut({});
+        const why = [];
+        for (const pid of ids) {
+            const p = known.current.get(pid);
+            try {
+                const url = await clearProductPhoto(p.images || [p.image], token);
+                setSaveState('unsaved');
+                setContent((c) => (c.products.includes(pid) ? { ...c, cutouts: { ...c.cutouts, [pid]: url } } : c));
+            } catch (err) {
+                why.push(`${p.title}: ${err.message || 'its photo could not be used'}.`);
+            }
+        }
+        setUncut({ products: why });
+        setUploading('');
+    };
+    const shopPhoto = (pid) => setContent((c) => {
+        const { [pid]: _, ...cutouts } = c.cutouts || {};
+        return { ...c, cutouts };
+    });
     const pickBackground = async (url) => patch({ background: url, ...usual(await groundOf(url)) });
     const addBackground = async (url) => {
         const look = await groundOf(url);
@@ -682,6 +811,7 @@ const Editor = ({ token, id, onClose }) => {
         }
     };
 
+    const uncutIds = products.filter((pid) => known.current.get(pid)?.image && !content.cutouts?.[pid]);
     const fields = {
         image: (
             <>
@@ -744,14 +874,16 @@ const Editor = ({ token, id, onClose }) => {
                     <ul className="nl-chosen">
                         {products.map((pid, i) => {
                             const p = known.current.get(pid);
+                            const cut = content.cutouts?.[pid];
                             return (
                                 <li key={pid} className="nl-chosen-item">
-                                    {p?.image ? <img src={thumb(p.image, 200)} alt="" /> : <span className="nl-noimg" />}
+                                    {p?.image ? <img src={thumb(cut || p.image, 200)} className={cut ? 'is-cut' : ''} alt="" /> : <span className="nl-noimg" />}
                                     <span className="nl-chosen-title">{p?.title || '…'}</span>
                                     <span className="nl-chosen-actions">
                                         <button type="button" className="dash-range-btn" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
                                         <button type="button" className="dash-range-btn" disabled={i === products.length - 1} onClick={() => move(i, 1)}>↓</button>
-                                        {p?.image && <button type="button" className="dash-range-btn" onClick={() => patch({ heroImage: p.image })}>USE AS IMAGE</button>}
+                                        {p?.image && <button type="button" className="dash-range-btn" onClick={() => patch({ heroImage: cut || p.image, clearImage: cut || '' })}>USE AS IMAGE</button>}
+                                        {cut && <button type="button" className="dash-range-btn" onClick={() => { setSaveState('unsaved'); shopPhoto(pid); }}>SHOP PHOTO</button>}
                                         <button type="button" className="dash-range-btn" onClick={() => setProducts(products.filter((x) => x !== pid))}>✕</button>
                                     </span>
                                 </li>
@@ -759,6 +891,15 @@ const Editor = ({ token, id, onClose }) => {
                         })}
                     </ul>
                 )}
+                {editable && uncutIds.length > 0 && (
+                    <div className="nl-photo-actions">
+                        <button type="button" className="ret-btn ret-btn--ghost" disabled={Boolean(uploading)} onClick={() => clearProducts(uncutIds)}>
+                            {uploading === 'products' ? 'REMOVING…' : `REMOVE BACKGROUND${uncutIds.length > 1 ? 'S' : ''}`}
+                        </button>
+                    </div>
+                )}
+                {uncut.products?.map((why) => <p key={why} className="dash-error">{why}</p>)}
+                {editable && uncutIds.length > 0 && <span className="nl-hint nl-photo-hint">Uses each product&apos;s flat photo, not the one on a model.</span>}
                 {editable && products.length < 6 && (
                     <>
                         <input className="ret-note nl-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="SEARCH PRODUCTS" />
@@ -873,7 +1014,7 @@ const Editor = ({ token, id, onClose }) => {
                         ) : <p className="nl-hint">Upload an upright picture. Plain, soft ones keep the text easy to read.</p>}
 
                         <h2 className="dash-subtitle">BOXES</h2>
-                        {editable && <p className="nl-hint nl-boxes-hint">Drag a box by its dots, or use the arrows. Click its name to edit it. To move one a little, drag it in the preview (with a finger, tap it first).</p>}
+                        {editable && <p className="nl-hint nl-boxes-hint">Drag a box by its dots, or use the arrows. Click its name to edit it. To move one a little, drag it in the preview (with a finger, tap it first). Drag the round handle in a photo&apos;s corner to resize it.</p>}
                         {order.map((box, i) => {
                             const text = texts.find((t) => t.id === box);
                             return (
@@ -881,6 +1022,8 @@ const Editor = ({ token, id, onClose }) => {
                                     editable={editable} open={!editable || openBox === box}
                                     onToggle={() => setOpenBox(openBox === box ? '' : box)}
                                     align={content.align?.[box] || 'center'}
+                                    size={content.size?.[box] || 100}
+                                    onSize={PICTURES[box] ? (to) => { setSaveState('unsaved'); setContent((c) => resized(c, box, to)); } : null}
                                     onAlign={canAlign(box) ? (a) => patch({
                                         align: { ...content.align, [box]: a },
                                         shift: { ...content.shift, [box]: { x: 0, y: content.shift?.[box]?.y || 0 } },
@@ -998,7 +1141,7 @@ const Editor = ({ token, id, onClose }) => {
                         ))}
                     </div>
                     {preview ? (
-                        <div className="nl-stage" ref={holdPage} onPointerDown={grabInPreview} onPointerMove={hoverPreview} onPointerLeave={() => mark('over', '')}>
+                        <div className="nl-stage" ref={holdPage} onPointerDown={grabInPreview} onPointerMove={hoverPreview} onPointerLeave={() => { if (drawn.current) drawn.current.over = ''; if (!held.current) mark('over', ''); }}>
                             <iframe
                                 key={device}
                                 title="Newsletter preview"

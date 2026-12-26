@@ -1627,8 +1627,9 @@ export function siteLink(href) {
 // exactly the size the cell asks for. A photo that came out a fraction of a
 // pixel tall would put a seam round the text under it in Gmail's dark mode
 // (see GMAIL_CSS), and mixed shapes would make the grid uneven anyway.
-function cropped(url, w, h) {
+function cropped(url, w, h, clear = false) {
     if (!url) return '';
+    if (clear) return url.replace(OWN_PHOTO, `$&b_transparent,c_pad,w_${w},h_${h}/f_png,q_auto/`);
     if (OWN_PHOTO.test(url)) return url.replace(OWN_PHOTO, `$&c_fill,w_${w},h_${h},f_jpg,q_auto/`);
     if (!/^https:\/\/cdn\.shopify\.com\//.test(url)) return url;
     return `${url}${url.includes('?') ? '&' : '?'}width=${w}&height=${h}&crop=center`;
@@ -1668,15 +1669,19 @@ const NEWSLETTER_CSS = `
 }
 `;
 
-function productCard(p) {
+const NEWSLETTER_PHOTO = [360, 232]; // wide, and on a phone; all are 4:5
+
+function productCard(p, size) {
+    const w = Math.round((NEWSLETTER_PHOTO[0] * size) / 100);
+    const h = Math.round(w * 1.25);
     const href = `${SITE_URL}/product/${encodeURIComponent(p.handle)}`;
     const price = p.compareAt
         ? `<span class="c-m" style="color:#8a8a8a;text-decoration:line-through;font-weight:300;">${rupees(p.compareAt)}</span>&nbsp;&nbsp;${rupees(p.price)}`
         : rupees(p.price);
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
           <tr><td align="center" style="padding:0;">
-            <a href="${esc(href)}" style="text-decoration:none;"><img src="${esc(cropped(p.image, 720, 900))}" width="360" height="450" alt="${esc(p.title)}" class="m-np-img"
-                 style="display:block;width:360px;height:450px;border:0;margin:0 auto;object-fit:cover;background-color:#1a1a1a;color:#8a8a8a;font-family:${FONT_SANS};font-size:10px;"></a>
+            <a href="${esc(href)}" style="text-decoration:none;"><img src="${esc(cropped(p.cutout || p.image, w * 2, h * 2, Boolean(p.cutout)))}" width="${w}" height="${h}" alt="${esc(p.title)}" class="m-np-img"
+                 style="display:block;width:${w}px;height:${h}px;border:0;margin:0 auto;object-fit:${p.cutout ? 'contain;' : 'cover;background-color:#1a1a1a;'}color:#8a8a8a;font-family:${FONT_SANS};font-size:10px;"></a>
           </td></tr>
           <tr><td align="center" class="c-w m-np-t m-np-title" style="padding:17px 0 0 0;font-family:${FONT_SANS};font-weight:800;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;text-transform:uppercase;">
             ${esc(p.title)}
@@ -1690,10 +1695,12 @@ function productCard(p) {
         </table>`;
 }
 
-function productGrid(products, title, top) {
+function productGrid(products, title, top, size) {
     if (!products.length) return '';
     const rows = [];
-    for (let i = 0; i < products.length; i += 2) rows.push(products.slice(i, i + 2));
+    // Two of the usual size are as wide as the column, so larger ones go one under another.
+    const across = size > 100 ? 1 : 2;
+    for (let i = 0; i < products.length; i += across) rows.push(products.slice(i, i + across));
     const heading = title ? `
       <tr><td align="center" class="c-w m-np-h" style="padding:${top}px 24px 0 24px;font-family:${FONT_SANS};font-weight:800;font-size:10px;line-height:20px;letter-spacing:1.2px;color:#ffffff;text-transform:uppercase;">
         ${esc(title)}
@@ -1703,8 +1710,8 @@ function productGrid(products, title, top) {
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
           ${rows.map((pair, r) => `<tr>
             ${pair.length === 1
-        ? `<td align="center" valign="top" colspan="2" class="m-np-cell" style="padding:0 0 ${r === rows.length - 1 ? 0 : 40}px 0;">${productCard(pair[0])}</td>`
-        : pair.map((p, c) => `<td width="50%" valign="top" class="m-np-cell" style="width:50%;padding:0 ${c === 0 ? 17 : 0}px ${r === rows.length - 1 ? 0 : 40}px ${c === 1 ? 17 : 0}px;">${productCard(p)}</td>`).join('')}
+        ? `<td align="center" valign="top" colspan="2" class="m-np-cell" style="padding:0 0 ${r === rows.length - 1 ? 0 : 40}px 0;">${productCard(pair[0], size)}</td>`
+        : pair.map((p, c) => `<td width="50%" valign="top" class="m-np-cell" style="width:50%;padding:0 ${c === 0 ? 17 : 0}px ${r === rows.length - 1 ? 0 : 40}px ${c === 1 ? 17 : 0}px;">${productCard(p, size)}</td>`).join('')}
           </tr>`).join('')}
         </table>
       </td></tr>`;
@@ -1827,11 +1834,22 @@ export function renderNewsletter({ content, products = [], discount = null, unsu
     const c = content || {};
     const css = [];
     const alignOf = (box) => c.align?.[box] || 'center';
+    const sizeOf = (box) => c.size?.[box] || 100;
+    const scaled = (px, box) => Math.round((px * sizeOf(box)) / 100);
+    if (sizeOf('image') !== 100) {
+        // Already as wide as a phone, so there it only gets taller.
+        css.push(`.m-hero { height:${scaled(370, 'image')}px !important; } .m-hero-w { width:${Math.min(100, sizeOf('image'))}% !important; }`);
+    }
+    if (sizeOf('products') !== 100) {
+        // A phone has room for little more than the usual.
+        const w = Math.min(252, scaled(NEWSLETTER_PHOTO[1], 'products'));
+        css.push(`.m-np-img { width:${w}px !important; height:${Math.round(w * 1.25)}px !important; }`);
+    }
     // An original can be several megabytes; ask for twice the column instead.
     // One with its background cut away has to stay a PNG, and is shown whole.
     const clear = Boolean(c.heroImage) && c.clearImage === c.heroImage;
     const heroSrc = OWN_PHOTO.test(c.heroImage || '')
-        ? thumb(c.heroImage, 1118, clear ? 'png' : 'jpg')
+        ? thumb(c.heroImage, scaled(1118, 'image'), clear ? 'png' : 'jpg')
         : c.heroImage && /^https:\/\/cdn\.shopify\.com\//.test(c.heroImage) && !/[?&]width=/.test(c.heroImage)
             ? `${c.heroImage}${c.heroImage.includes('?') ? '&' : '?'}width=1118`
             : c.heroImage;
@@ -1868,10 +1886,10 @@ export function renderNewsletter({ content, products = [], discount = null, unsu
     const boxes = {
         image: (top) => (c.heroImage ? `${top ? space(top) : ''}
       <tr><td align="center" style="padding:0;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:559px;margin:0 auto;">
-          <tr><td align="center" height="700" bgcolor="#0a0a0a" class="bg-d m-hero gm-skip"
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="m-hero-w" style="width:100%;max-width:${scaled(559, 'image')}px;margin:0 auto;">
+          <tr><td align="center" height="${scaled(700, 'image')}" bgcolor="#0a0a0a" class="bg-d m-hero gm-skip"
                   background="${esc(heroSrc)}"
-                  style="height:700px;background-color:#0a0a0a;background-image:url('${esc(heroSrc)}');background-size:${clear ? 'contain' : 'cover'};background-position:center;background-repeat:no-repeat;">
+                  style="height:${scaled(700, 'image')}px;background-color:#0a0a0a;background-image:url('${esc(heroSrc)}');background-size:${clear ? 'contain' : 'cover'};background-position:center;background-repeat:no-repeat;">
             <a href="${esc(siteLink(c.ctaLink))}" style="display:block;height:100%;text-decoration:none;">&nbsp;</a>
           </td></tr>
         </table>
@@ -1880,7 +1898,7 @@ export function renderNewsletter({ content, products = [], discount = null, unsu
         intro: (top) => (c.intro ? introRow(esc(c.intro), alignOf('intro'), top, `font-family:${FONT_SERIF};font-weight:400;`) : ''),
         body: message('body', c.body),
         discount: (top) => discountBox(discount, c.discountNote, alignOf('discount'), top),
-        products: (top) => productGrid(products, c.productsTitle, top),
+        products: (top) => productGrid(products, c.productsTitle, top, sizeOf('products')),
         button: (top) => (c.ctaLabel ? buttonRow({ label: c.ctaLabel, href: siteLink(c.ctaLink) }, alignOf('button'), top) : ''),
     };
     for (const t of c.texts || []) boxes[t.id] = message(t.id, t.text);
@@ -1904,7 +1922,7 @@ export function renderNewsletter({ content, products = [], discount = null, unsu
         title: c.subject || c.heading,
         preheader: c.preheader,
         body,
-        extraCss: css.length ? `${NEWSLETTER_CSS}@media only screen and (max-width: 480px) {\n  ${css.join('\n  ')}\n}\n` : NEWSLETTER_CSS,
+        extraCss: css.length ? `${NEWSLETTER_CSS}${sizeOf('products') > 100 ? '@media only screen and (max-width: 800px) { .m-np-img { max-width:100% !important; } }\n' : ''}@media only screen and (max-width: 480px) {\n  ${css.join('\n  ')}\n}\n` : NEWSLETTER_CSS,
         footerNote: `<span class="c-m" style="color:#8a8a8a;font-size:8px;line-height:15px;">YOU SIGNED UP FOR NEWS FROM MORBEI.</span><br>`
             + `<a href="${esc(unsubscribeUrl)}" class="c-m" style="color:#8a8a8a;font-size:8px;text-decoration:underline;">UNSUBSCRIBE</a>`,
     });

@@ -572,14 +572,15 @@ async function emailProducts() {
     return products.map((p) => {
         const sizes = variants.filter((v) => v.product_id === p.id);
         const cheapest = sizes.reduce((low, v) => (!low || Number(v.price_paise) < Number(low.price_paise) ? v : low), null);
-        const photo = images.find((i) => i.product_id === p.id);
+        const photos = images.filter((i) => i.product_id === p.id).map((i) => i.url || i.source_url);
         return {
             id: productKey(p),
             handle: p.handle,
             title: p.title,
             active: p.status === 'active',
             inStock: sizes.some((v) => v.oversell || v.stock > 0),
-            image: photo ? photo.url || photo.source_url : null,
+            image: photos[0] || null,
+            images: photos,
             price: cheapest ? Number(cheapest.price_paise) / 100 : 0,
             compareAt: cheapest?.compare_at_paise == null ? null : Number(cheapest.compare_at_paise) / 100,
         };

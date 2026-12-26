@@ -529,6 +529,8 @@
 .nl-chosen { list-style: none; padding: 0; margin: 0 0 1rem; display: flex; flex-direction: column; gap: 0.6rem; }
 .nl-chosen-item { display: flex; align-items: center; gap: 0.75rem; }
 .nl-chosen-item img, .nl-noimg { width: 36px; height: 45px; object-fit: cover; flex: none; background: #1a1a1a; display: block; }
+.nl-chosen-item img.is-cut { object-fit: contain; background: #e9e6e1; }
+.nl-size { align-self: center; padding: 0 0.5rem; font-size: 12px; letter-spacing: 0.8px; }
 .nl-chosen-title { flex: 1; font-size: 12px; letter-spacing: 0.8px; text-transform: uppercase; min-width: 0; }
 .nl-chosen-actions { display: flex; gap: 0.3rem; flex-wrap: wrap; justify-content: flex-end; }
 .nl-chosen-actions .dash-range-btn { padding: 4px 7px; font-size: 11px; }
