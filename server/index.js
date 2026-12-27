@@ -32,6 +32,7 @@ import { paymentStatus } from './services/razorpay.js';
 import { startBackups, backupStatus } from './services/backup.js';
 import accountRoutes from './routes/account.js';
 import { forgetCopies } from './services/address-book.js';
+import { signInStatus } from './services/account-mode.js';
 import { adminToken, tokenStatus } from './services/shopify-token.js';
 import { ownStock } from './services/stock.js';
 import { SHOPIFY_API_VERSION } from './services/shopify-version.js';
@@ -189,8 +190,18 @@ app.use('/api/auth/email/code', rateLimit({
 app.use('/api/auth/login', rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 20,
-    keyGenerator: (req) => `${ipKeyGenerator(req)}:${String(req.body?.email || '').toLowerCase()}`,
+    keyGenerator: (req) => `${ipKeyGenerator(req.ip)}:${String(req.body?.email || '').toLowerCase()}`,
     standardHeaders: true,
+    legacyHeaders: false,
+    message: limitMsg,
+}));
+// And on the address alone, for guessing spread over many sources. High
+// enough that a customer who has forgotten theirs never meets it.
+app.use('/api/auth/login', rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 100,
+    keyGenerator: (req) => String(req.body?.email || '').trim().toLowerCase().slice(0, 254),
+    standardHeaders: false,
     legacyHeaders: false,
     message: limitMsg,
 }));
@@ -300,7 +311,7 @@ app.get('/api/health/ready', async (_req, res) => {
     // that may be one slow answer.
     const money = await paymentStatus();
     const ok = shopify === 'ok' && money.payments !== 'refused';
-    const body = { status: ok ? 'ok' : 'degraded', db: 'ok', shopify, ...money, auth: tokenStatus(), welcomeDiscount, stock: await ownStock() ? 'ours' : 'shopify', backup: await backupStatus() };
+    const body = { status: ok ? 'ok' : 'degraded', db: 'ok', shopify, ...money, auth: tokenStatus(), welcomeDiscount, stock: await ownStock() ? 'ours' : 'shopify', signIn: signInStatus(), backup: await backupStatus() };
     res.status(ok ? 200 : 503).json(body);
   } catch (err) {
     console.error('Readiness check failed:', err.message);

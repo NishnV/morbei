@@ -249,33 +249,6 @@ export const CUSTOMER_QUERY = `
   }
 `;
 
-/**
- * Update the current customer's profile fields.
- */
-export const CUSTOMER_UPDATE_MUTATION = `
-  mutation CustomerUpdate($customerAccessToken: String!, $customer: CustomerUpdateInput!) {
-    customerUpdate(customerAccessToken: $customerAccessToken, customer: $customer) {
-      customer {
-        id
-        firstName
-        lastName
-        email
-        phone
-        acceptsMarketing
-      }
-      customerAccessToken {
-        accessToken
-        expiresAt
-      }
-      customerUserErrors {
-        field
-        message
-        code
-      }
-    }
-  }
-`;
-
 // ─── Address Book Mutations ───────────────────────────────────────────
 
 /**

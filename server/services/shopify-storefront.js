@@ -47,6 +47,7 @@ export async function createCustomerAccessToken(email, password) {
             }`,
             variables: { input: { email, password } },
         }),
+        signal: AbortSignal.timeout(15000),
     });
 
     const body = await res.json().catch(() => ({}));
@@ -82,6 +83,7 @@ export async function getCustomerByToken(customerAccessToken) {
             query: CUSTOMER_QUERY,
             variables: { customerAccessToken },
         }),
+        signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) {
         const text = await res.text();

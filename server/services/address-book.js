@@ -1,4 +1,5 @@
 import { get, all, run, withTransaction } from '../db/pg.js';
+import { addressBookEnabled, shopifyHasAccounts } from './account-mode.js';
 
 /**
  * Customers' saved addresses, in our own database.
@@ -14,7 +15,10 @@ import { get, all, run, withTransaction } from '../db/pg.js';
  * address the customer has since deleted here. The exception is a spell of
  * being switched off, when Shopify's was the one in use: see forgetCopies.
  */
-export const addressBookEnabled = () => process.env.SERVER_ADDRESS_BOOK === 'true';
+export { addressBookEnabled };
+
+/** Shopify still has a book for this customer that we have not taken a copy of. */
+const notCopied = (user) => !user.addresses_copied_at && shopifyHasAccounts();
 
 /**
  * Run at boot. While this is off customers change their addresses in
@@ -53,20 +57,26 @@ export function addressProblem(input) {
     return missing ? `Please enter the ${REQUIRED[missing]}.` : null;
 }
 
+const profileOf = (user) => ({
+    id: user.id, email: user.email, firstName: user.first_name, lastName: user.last_name, phone: user.phone || '',
+});
+
+/** Who the customer is, without the addresses. */
+export async function readProfile(userId) {
+    return profileOf(await get('SELECT id, email, first_name, last_name, phone FROM users WHERE id = $1', [userId]));
+}
+
 /** Profile and addresses, default first, or null when Shopify's have not been copied yet. */
 export async function readAccount(userId) {
     const user = await get(
-        'SELECT email, first_name, last_name, phone, addresses_copied_at FROM users WHERE id = $1', [userId]
+        'SELECT id, email, first_name, last_name, phone, addresses_copied_at FROM users WHERE id = $1', [userId]
     );
-    if (!user?.addresses_copied_at) return null;
+    if (!user || notCopied(user)) return null;
     const rows = await all(
         'SELECT * FROM customer_addresses WHERE user_id = $1 ORDER BY is_default DESC, id DESC', [userId]
     );
     return {
-        email: user.email,
-        firstName: user.first_name,
-        lastName: user.last_name,
-        phone: user.phone || '',
+        ...profileOf(user),
         addresses: rows.map((r) => ({
             id: r.id, isDefault: r.is_default,
             firstName: r.first_name, lastName: r.last_name, address1: r.address1, address2: r.address2,
@@ -172,7 +182,7 @@ export const setDefaultAddress = (userId, id) => change(userId, async (db) => {
  * address too, and it arrives with the copy.
  */
 export async function rememberOrderAddress(order, user, shipping) {
-    if (!addressBookEnabled() || order.guest_session_id || !user.addresses_copied_at) return;
+    if (!addressBookEnabled() || order.guest_session_id || notCopied(user)) return;
     const address = {
         firstName: shipping.firstName || user.first_name, lastName: shipping.lastName || user.last_name,
         address1: shipping.address, city: shipping.city, province: shipping.state,

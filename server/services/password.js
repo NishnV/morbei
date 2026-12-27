@@ -3,22 +3,9 @@ import crypto from 'crypto';
 /**
  * Password hashing, so that leaving Shopify does not lock every customer out.
  *
- * Today Shopify is the only thing that knows any customer's password. Ours
- * is a store with no password hashes at all: users.password has only ever
- * held the sentinels '!guest' and '!shopify', and login happens in the
- * browser against Shopify's Storefront API, so the password never reaches
- * this server at all.
- *
- * That is fine until the day the shop stops using Shopify for identity, at
- * which point every existing customer is locked out and has to be emailed a
- * reset — a mass mail that looks exactly like a phishing campaign and that
- * strands anyone whose address was mistyped. The way out is to start keeping
- * our own hashes now, so that by the time it matters most customers have one
- * already and never notice the change.
- *
- * Signup is the one place the plaintext legitimately passes through this
- * server: /signup takes it and relays it to Shopify. Hashing it on the way
- * past costs one call and nothing else.
+ * Shopify will not export its passwords, so ours are collected as they pass:
+ * at signup, at sign-in and at a reset. See account-mode.js for when they are
+ * what a sign-in is checked against.
  *
  * WHAT IS STORED IS A HASH, NEVER THE PASSWORD. There is no way back from it
  * to the password — that is the whole point, and it is why a copy of this
@@ -50,13 +37,31 @@ const SALT_BYTES = 16;
 // fail with ERR_CRYPTO_INVALID_SCRYPT_PARAMS without this.
 const maxmemFor = (n) => 256 * n * BLOCK_SIZE;
 
-const scrypt = (password, salt, n) => new Promise((resolve, reject) => {
-    crypto.scrypt(
-        password, salt, KEY_LENGTH,
-        { N: n, r: BLOCK_SIZE, p: PARALLELISM, maxmem: maxmemFor(n) },
-        (err, key) => (err ? reject(err) : resolve(key))
-    );
-});
+// Each one holds about 64 MB while it runs, and a burst of sign-ins could
+// use up a small Railway container. So two at a time and the rest in line,
+// about a tenth of a second each.
+const AT_ONCE = 2;
+let running = 0;
+const waiting = [];
+
+async function scrypt(password, salt, n) {
+    if (running >= AT_ONCE) await new Promise((go) => { waiting.push(go); });
+    else running += 1;
+    try {
+        return await new Promise((resolve, reject) => {
+            crypto.scrypt(
+                password, salt, KEY_LENGTH,
+                { N: n, r: BLOCK_SIZE, p: PARALLELISM, maxmem: maxmemFor(n) },
+                (err, key) => (err ? reject(err) : resolve(key))
+            );
+        });
+    } finally {
+        // The place is handed straight to the next in line, if there is one.
+        const next = waiting.shift();
+        if (next) next();
+        else running -= 1;
+    }
+}
 
 /**
  * @param {string} plain
@@ -117,9 +122,8 @@ export function isHashed(stored) {
 
 /**
  * Whether a stored hash was written at a weaker cost than we now use, and so
- * should be rewritten the next time the plaintext passes through. Nothing
- * calls this yet; it exists so that raising SCRYPT_COST has an obvious
- * follow-up rather than leaving old hashes weak forever.
+ * should be rewritten the next time the plaintext passes through, which
+ * sign-in does.
  */
 export function needsRehash(stored) {
     if (!isHashed(stored)) return true;

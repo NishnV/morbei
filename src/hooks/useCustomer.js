@@ -21,7 +21,6 @@ import { AuthContext } from '../context/AuthContext';
  *   - logout(): sign out
  *   - recoverPassword(email): trigger password reset email
  *   - resetPassword(resetUrl, password): set new password
- *   - updateProfile(fields): update name, email, phone, etc.
  *   - addAddress(address): add new address
  *   - updateAddress(id, address): update existing address
  *   - deleteAddress(id): remove address

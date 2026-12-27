@@ -7,6 +7,12 @@ import { get } from '../db/pg.js';
 // for a bearer token that can move money.
 const TOKEN_TTL = '7d';
 
+// For an account whose session is ours alone. Thirty days, because that is
+// what customers have had: the Shopify session kept beside the token above
+// lasted that long and could be exchanged for a new one at any time. Renewed
+// on visits (/api/auth/renew), and ended by signing out or a new password.
+export const ACCOUNT_TOKEN_TTL = '30d';
+
 /**
  * Verify the bearer token and load the caller.
  *
@@ -43,7 +49,7 @@ async function resolveUser(req) {
         }
         // gsid rides on the token rather than the users row: it identifies the
         // session, not the person, and a person can have several.
-        return { user: { id: user.id, email: user.email, gsid: payload.gsid || null } };
+        return { user: { id: user.id, email: user.email, gsid: payload.gsid || null, tokenVersion: user.token_version } };
     } catch (err) {
         // A database blip must not read as an auth failure — that would log
         // people out and, worse, hide the real problem behind a 401.
@@ -88,10 +94,10 @@ export async function optionalAuthenticate(req, _res, next) {
  * A Shopify login passes no gsid: that caller proved who they are, so they see
  * everything on the account, including guest orders placed earlier.
  */
-export function signToken(userId, email, tokenVersion = 0, guestSessionId = null) {
+export function signToken(userId, email, tokenVersion = 0, guestSessionId = null, ttl = TOKEN_TTL) {
     return jwt.sign(
         { id: userId, email, tv: tokenVersion, ...(guestSessionId ? { gsid: guestSessionId } : {}) },
         process.env.JWT_SECRET,
-        { expiresIn: TOKEN_TTL }
+        { expiresIn: ttl }
     );
 }

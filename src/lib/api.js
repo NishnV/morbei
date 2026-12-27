@@ -38,11 +38,26 @@ export function backendSession() {
             email: String(payload.email || '').trim().toLowerCase(),
             guest: Boolean(payload.gsid),
             expired: typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now(),
+            issuedAt: (payload.iat || 0) * 1000,
         };
     } catch {
         return null; // not a token we understand — the server will say so
     }
 }
+
+/** Whether our own session is a signed-in customer's, and still good. */
+export function hasOwnSession() {
+    const session = backendSession();
+    return Boolean(session && !session.guest && !session.expired);
+}
+
+/**
+ * Sent when the server says that a customer's session is over: ended on
+ * another device, or by a new password. AuthContext signs the page out, so
+ * that nobody fills in a checkout as a customer the server no longer knows.
+ */
+export const SIGNED_OUT_EVENT = 'morbei:signed-out';
+const announceSignedOut = () => window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
 
 /**
  * Proof that this browser confirmed an email by code, handed back by the
@@ -99,6 +114,8 @@ function refreshBackendSession() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ customerAccessToken: shopifyToken }),
             });
+            // Refused, as opposed to unreachable: that Shopify session is over.
+            if (res.status === 401 && localStorage.getItem(SHOPIFY_TOKEN_KEY) === shopifyToken) announceSignedOut();
             if (!res.ok) return null;
             const data = await res.json().catch(() => null);
             if (!data?.token) return null;
@@ -155,11 +172,16 @@ async function request(endpoint, options, isRetry) {
         throw err;
     }
 
-    // An expired backend token is recoverable as long as the Shopify session is
-    // still good. Retry once, transparently. Auth endpoints are excluded so a
-    // genuinely rejected exchange can't recurse.
+    // An expired backend token is recoverable as long as there is a Shopify
+    // session that is still good. Retry once, transparently. Auth endpoints are
+    // excluded so a genuinely rejected exchange can't recurse.
     if (res.status === 401 && !isRetry && !endpoint.startsWith('/auth/')) {
-        clearToken();
+        const wasOurs = Boolean(token) && !backendSession()?.guest && !hasShopifySession();
+        // Unless somebody has signed in again since this was asked.
+        if (getToken() === token) {
+            clearToken();
+            if (wasOurs) announceSignedOut();
+        }
         const refreshed = await refreshBackendSession();
         if (refreshed) return request(endpoint, options, true);
     }
@@ -206,13 +228,16 @@ export const feedbackAPI = {
 };
 
 export const authAPI = {
-    // Sign in through our server rather than the browser's direct call to
-    // Shopify. Throws with status 503 when the server has it switched off or
+    // Sign in through our server. Answers with `token` and `account`, our own
+    // session, or with `accessToken`, a Shopify one, while Shopify keeps the
+    // accounts (server/services/account-mode.js). Throws with status 503 when the server has it switched off or
     // cannot reach Shopify, which is the caller's signal to fall back, and
     // with 428 and `codeNeeded` when the account has no password with us: a
     // code is in their inbox, and firstPassword below comes after it.
     login: (email, password) =>
-        apiFetch('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+        apiFetch('/auth/login', { method: 'POST', body: JSON.stringify({ email, password, ownSession: true }) }),
+    // A fresh session in exchange for our own one, while that is still good.
+    renew: () => apiFetch('/auth/renew', { method: 'POST' }),
     // Ask for a reset link. Like login, a 503 means the server has this
     // switched off or cannot reach Shopify, and the caller falls back to
     // Shopify's own recovery. Answers the same way whether or not the
@@ -247,9 +272,10 @@ export const authAPI = {
     // Throws with status 400 and a `suggestion` when the domain looks like a
     // typo of a common one, and 429 when a code was asked for too recently.
     //
-    // `purpose` 'signup' or 'signin' always sends a code, even to an address that has
-    // proved itself before. Creating an account, or choosing its password, needs proof from whoever is
-    // asking now, not from whoever verified the address once.
+    // `purpose` 'signup' or 'signin' always sends a code, even to an address
+    // that has proved itself before. Creating an account, or choosing its
+    // password, needs proof from whoever is asking now, not from whoever
+    // verified the address once.
     sendCode: (email, purpose) =>
         apiFetch('/auth/email/code', { method: 'POST', body: JSON.stringify({ email, purpose }) }),
     // An accepted code comes back with a short-lived proof, kept for signup.
@@ -261,12 +287,12 @@ export const authAPI = {
         if (result?.proof) rememberEmailProof(email, result.proof);
         return result;
     },
-    // Create the Shopify customer account. Server-side so Shopify's own
+    // Create the customer account. Server-side so Shopify's own
     // welcome email can be suppressed and the verification above actually
     // enforced. Throws 428 when this browser holds no proof for the address
     // (the caller then asks for a code with purpose 'signup'), 409 when an
     // account already exists. Does NOT sign anyone in — the caller logs in
-    // through Shopify afterwards, as it always did.
+    // afterwards.
     signup: async (body) => {
         try {
             return await apiFetch('/auth/signup', {
@@ -287,7 +313,9 @@ export const authAPI = {
 
 // The signed-in customer's details and saved addresses. Every call answers
 // with the whole account. 503 with `disabled` means Shopify's address book is
-// still the one in use; 428 means it has not been copied over yet.
+// still the one in use; 428 means it has not been copied over yet, and says who
+// the customer is all the same. `signIn: 'ours'` in an answer means that our
+// session is all this browser needs.
 export const accountAPI = {
     get: () => apiFetch('/account'),
     importAddresses: (customerAccessToken) =>

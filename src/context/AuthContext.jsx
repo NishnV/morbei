@@ -1,15 +1,25 @@
 /**
- * AuthContext — Shopify Customer Account State Management
+ * AuthContext — who is signed in, and what they can do about it.
  *
- * Provides authentication state and actions to all components via React Context.
- * Customer access token is persisted in localStorage with expiry handling.
+ * A customer has one of two sessions, and the server decides which one a
+ * sign-in gives (server/services/account-mode.js):
  *
- * Uses Shopify Storefront API mutations for auth and account operations.
+ *   ours      our own token alone (lib/api.js). Everything about the customer
+ *             comes from our server.
+ *   Shopify's a Shopify token, exchanged for one of ours as well. The customer
+ *             is read from Shopify, and the addresses from our server.
+ *
+ * A browser holding a Shopify session changes to ours by itself, on the first
+ * visit after the server takes over. So "ours" is simply: our token belongs to
+ * an account, and there is no Shopify token.
  */
 
 import React, { createContext, useState, useEffect, useCallback, useRef } from 'react';
 import { shopifyFetch } from '../lib/shopify';
-import { authAPI, accountAPI, setToken as setBackendToken, clearToken as clearBackendToken, backendSession } from '../lib/api';
+import {
+  authAPI, accountAPI, setToken as setBackendToken, clearToken as clearBackendToken,
+  backendSession, hasOwnSession, SIGNED_OUT_EVENT,
+} from '../lib/api';
 import {
   CUSTOMER_ACCESS_TOKEN_CREATE_MUTATION,
   CUSTOMER_ACCESS_TOKEN_DELETE_MUTATION,
@@ -17,14 +27,13 @@ import {
   CUSTOMER_RECOVER_MUTATION,
   CUSTOMER_RESET_BY_URL_MUTATION,
   CUSTOMER_QUERY,
-  CUSTOMER_UPDATE_MUTATION,
   CUSTOMER_ADDRESS_CREATE_MUTATION,
   CUSTOMER_ADDRESS_UPDATE_MUTATION,
   CUSTOMER_ADDRESS_DELETE_MUTATION,
   CUSTOMER_DEFAULT_ADDRESS_UPDATE_MUTATION,
 } from '../graphql/customer';
 import { flattenEdges } from '../utils/normalizeProduct';
-import { addressKey, readAddressBook, bookBelongingTo, withBook } from '../lib/addressBook';
+import { addressKey, readAddressBook, bookBelongingTo, withBook, customerFrom } from '../lib/addressBook';
 
 export const AuthContext = createContext(null);
 
@@ -52,6 +61,22 @@ function needsAccountSession() {
 
 // Renew a Shopify customer session only inside this window before it lapses.
 const RENEW_BEFORE_EXPIRY_MS = 3 * 24 * 60 * 60 * 1000; // 3 days
+
+// Our own session is renewed at most once a day, on a visit.
+const RENEW_OWN_AFTER_MS = 24 * 60 * 60 * 1000;
+
+function renewOwnSession() {
+  const session = backendSession();
+  if (!session || Date.now() - session.issuedAt < RENEW_OWN_AFTER_MS) return;
+  authAPI.renew()
+    // Not if they have signed out, or in as somebody else, in the meantime.
+    .then(({ token }) => { if (backendSession()?.issuedAt === session.issuedAt) setBackendToken(token); })
+    .catch(() => {}); // the present one is still good; the next visit asks again
+}
+
+// How long to wait between tries at reading a customer whose session is good
+// but whose server is not answering. They are not signed out for that.
+const READ_AGAIN_MS = [1500, 4000, 10000, 30000];
 
 /**
  * Shopify saves every order's shipping address into the customer's address
@@ -158,6 +183,8 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const tokenRef = useRef(localStorage.getItem(TOKEN_KEY));
+  const hasCustomer = useRef(false);
+  useEffect(() => { hasCustomer.current = Boolean(customer); }, [customer]);
 
   /**
    * Store access token and expiry in localStorage.
@@ -182,9 +209,13 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  /**
-   * Clear stored token and customer state.
-   */
+  /** Let go of the Shopify session: ours is enough from here on. */
+  const dropShopifySession = useCallback(() => {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(TOKEN_EXPIRY_KEY);
+    tokenRef.current = null;
+  }, []);
+
   /**
    * Drop the Shopify session, and by default the backend one with it.
    *
@@ -195,9 +226,7 @@ export function AuthProvider({ children }) {
    * while the server-side copy stayed valid for a week regardless.
    */
   const clearAuth = useCallback(({ keepBackend = false, keepCheckout = false } = {}) => {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(TOKEN_EXPIRY_KEY);
-    tokenRef.current = null;
+    dropShopifySession();
     if (!keepBackend) clearBackendToken();
     // Signing out must take the in-progress checkout with it. It holds the
     // customer's name, phone number and home address, and sessionStorage
@@ -214,7 +243,15 @@ export function AuthProvider({ children }) {
       });
     }
     setCustomer(null);
-  }, []);
+  }, [dropShopifySession]);
+
+  // The server has ended the session. What they were typing at checkout is
+  // kept: they are the same person, and are about to sign in again.
+  useEffect(() => {
+    const onSignedOut = () => clearAuth({ keepCheckout: true });
+    window.addEventListener(SIGNED_OUT_EVENT, onSignedOut);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut);
+  }, [clearAuth]);
 
   /**
    * Check if the stored token is expired.
@@ -237,32 +274,76 @@ export function AuthProvider({ children }) {
   }, []);
 
   /**
-   * Fetch the current customer profile using the stored access token.
+   * Read the customer again, with whichever session there is. Null when
+   * there is none, and throws when there is no answer.
    */
-  const fetchCustomer = useCallback(async () => {
+  const fetchCustomer = useCallback(async function read() {
     const token = tokenRef.current;
-    if (!token) return null;
+    if (!token) {
+      if (!hasOwnSession()) return null;
+      const book = await readAddressBook(null);
+      if (book.state === 'ours' || book.state === 'notCopied') return customerFrom(book);
+      if (!hasOwnSession()) return null; // the server has just ended it
+      throw new Error('We could not reach your account just now.');
+    }
 
-    const [data, book] = await Promise.all([
-      shopifyFetch({ query: CUSTOMER_QUERY, variables: { customerAccessToken: token } }),
+    const [shopify, book] = await Promise.all([
+      shopifyFetch({ query: CUSTOMER_QUERY, variables: { customerAccessToken: token } })
+        .then((data) => ({ customer: normalizeCustomer(data.customer) }), (error) => ({ error })),
       readAddressBook(token),
     ]);
+    // Signed out, in as somebody else, or changed over to our session by
+    // another read, while this was being asked.
+    if (tokenRef.current !== token) return read();
 
-    const cust = normalizeCustomer(data.customer);
+    if (shopify.error) {
+      // No matter, once our server is the one that knows.
+      if (book.signIn !== 'ours') throw shopify.error;
+      dropShopifySession();
+      return customerFrom(book);
+    }
+    const cust = shopify.customer;
     if (!cust) return null;
-    return withBook(cust, await bookBelongingTo(cust.email, book, token));
-  }, []);
+    const mine = await bookBelongingTo(cust.email, book, token);
+    if (mine.signIn !== 'ours') return withBook(cust, mine);
+    dropShopifySession();
+    return customerFrom(mine);
+  }, [dropShopifySession]);
 
   /**
    * Bootstrap: load customer on mount if token exists and is valid.
    */
   useEffect(() => {
+    let gone = false;
+
+    async function readOwnCustomer() {
+      renewOwnSession();
+      for (const wait of [...READ_AGAIN_MS, null]) {
+        try {
+          const cust = await fetchCustomer();
+          if (!gone && cust) setCustomer(cust);
+          return;
+        } catch {
+          if (!gone) setLoading(false); // the shop need not wait for it
+        }
+        if (wait === null) return;
+        await new Promise((resolve) => { setTimeout(resolve, wait); });
+        // Signed out, or in, meanwhile: whoever did that has set the customer.
+        if (gone || !hasOwnSession() || tokenRef.current || hasCustomer.current) return;
+      }
+    }
+
     async function initAuth() {
       const token = localStorage.getItem(TOKEN_KEY);
+      if (!token && hasOwnSession()) {
+        await readOwnCustomer();
+        if (!gone) setLoading(false);
+        return;
+      }
       if (!token) {
-        // No Shopify token has nothing to say about a guest session, which is
-        // issued separately at checkout and is all a guest has.
-        clearAuth({ keepBackend: true, keepCheckout: true });
+        // A guest's session is issued separately, at checkout, and is all a
+        // guest has. An account's that has lapsed is of no use to anyone.
+        clearAuth({ keepBackend: Boolean(backendSession()?.guest), keepCheckout: true });
         setLoading(false);
         return;
       }
@@ -310,6 +391,7 @@ export function AuthProvider({ children }) {
     }
 
     initAuth();
+    return () => { gone = true; };
   }, [clearAuth, fetchCustomer, isTokenExpired, needsRenewal, saveToken]);
 
   /**
@@ -322,8 +404,7 @@ export function AuthProvider({ children }) {
    * browser can call is a mutation that can be called without verifying the
    * email first.
    *
-   * Signing in is unchanged — Shopify still issues the customer token, and
-   * that sign-in is what triggers our welcome.
+   * The sign-in that follows is what triggers our welcome.
    *
    * @param {Object} input - { firstName, lastName, email, password }
    */
@@ -359,18 +440,9 @@ export function AuthProvider({ children }) {
       try {
         setError(null);
 
-        // Our server first, Shopify directly as the fallback.
-        //
-        // The server path exists so the password passes through us once,
-        // which is the precondition for keeping our own hash of it and
-        // eventually not needing Shopify for identity at all. It is off
-        // unless SERVER_LOGIN is set, and answers 503 when it is off or
-        // cannot reach Shopify.
-        //
-        // The fallback is what keeps this safe to turn on: login has never
-        // depended on our backend, and moving it there would have made a
-        // Railway outage mean nobody can sign in. With this, an outage just
-        // puts everyone back on the old path.
+        // Our server first, Shopify directly as the fallback, so that an
+        // outage of ours does not mean that nobody can sign in. Somebody who
+        // gets a Shopify session that way changes to ours on a later visit.
         //
         // Only 503 and a dead connection fall back. A 401 is a real answer
         // about a real password — retrying it against Shopify would check
@@ -380,6 +452,12 @@ export function AuthProvider({ children }) {
         let viaServer = false;
         try {
           const out = await authAPI.login(email, password);
+          if (out.token) {
+            dropShopifySession();
+            setBackendToken(out.token);
+            setCustomer(customerFrom(out.account));
+            return;
+          }
           accessToken = out.accessToken;
           expiresAt = out.expiresAt;
           viaServer = true;
@@ -412,7 +490,7 @@ export function AuthProvider({ children }) {
         throw err;
       }
     },
-    [fetchCustomer, saveToken]
+    [dropShopifySession, fetchCustomer, saveToken]
   );
 
   /**
@@ -513,52 +591,16 @@ export function AuthProvider({ children }) {
           saveToken(token.accessToken, token.expiresAt);
           const cust = await fetchCustomer();
           setCustomer(cust);
+          // Our server has not seen this password, and still has the old one.
+          // Signing in with it is what puts that right.
+          if (cust) await login(cust.email, password).catch(() => {});
         }
       } catch (err) {
         setError(err);
         throw err;
       }
     },
-    [fetchCustomer, saveToken]
-  );
-
-  /**
-   * Update the current customer's profile.
-   *
-   * @param {Object} fields - { firstName, lastName, email, phone, acceptsMarketing, password }
-   */
-  const updateProfile = useCallback(
-    async (fields) => {
-      try {
-        setError(null);
-        const token = tokenRef.current;
-        if (!token) throw new Error('Not authenticated');
-
-        const data = await shopifyFetch({
-          query: CUSTOMER_UPDATE_MUTATION,
-          variables: { customerAccessToken: token, customer: fields },
-        });
-
-        const errors = data.customerUpdate.customerUserErrors;
-        if (errors && errors.length > 0) {
-          const msg = errors.map((e) => e.message).join('; ');
-          throw new Error(msg);
-        }
-
-        // If token was refreshed, save the new one
-        const newToken = data.customerUpdate.customerAccessToken;
-        if (newToken) {
-          saveToken(newToken.accessToken, newToken.expiresAt);
-        }
-
-        const cust = await fetchCustomer();
-        setCustomer(cust);
-      } catch (err) {
-        setError(err);
-        throw err;
-      }
-    },
-    [fetchCustomer, saveToken]
+    [fetchCustomer, login, saveToken]
   );
 
   /**
@@ -576,10 +618,13 @@ export function AuthProvider({ children }) {
       try {
         setError(null);
         const token = tokenRef.current;
-        if (!token || !customer) throw new Error('Not authenticated');
+        if (!customer || !(token || hasOwnSession())) throw new Error('Please sign in again.');
 
         const book = await bookBelongingTo(customer.email, await readAddressBook(token), token);
-        if (book.state === 'down') {
+        if (book.state === 'notCopied') {
+          throw new Error('Your saved addresses could not be loaded. Please log out, log in again and retry.');
+        }
+        if (book.state === 'down' || (!token && book.state !== 'ours')) {
           throw new Error('We could not save that just now. Please try again in a moment.');
         }
 
@@ -607,7 +652,7 @@ export function AuthProvider({ children }) {
           makeDefault: () => accountAPI.setDefaultAddress(entry.id),
         }[change]();
         setCustomer((c) => withBook(c, { state: 'ours', ...account }));
-        repeatInShopify(change, token, { before: entry, address })
+        if (token) repeatInShopify(change, token, { before: entry, address })
           .catch((err) => console.warn('Shopify copy of the address not updated:', err.message));
       } catch (err) {
         setError(err);
@@ -645,7 +690,6 @@ export function AuthProvider({ children }) {
     logout,
     recoverPassword,
     resetPassword,
-    updateProfile,
     addAddress,
     updateAddress,
     deleteAddress,

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { get, run } from '../db/pg.js';
-import { signToken, authenticate } from '../middleware/auth.js';
+import { signToken, authenticate, ACCOUNT_TOKEN_TTL } from '../middleware/auth.js';
 import { getCustomerByToken, createCustomerViaStorefront, createCustomerAccessToken } from '../services/shopify-storefront.js';
 import { createCustomer } from '../services/shopify-admin.js';
 import { notifySlackError } from '../services/slack.js';
@@ -12,15 +12,15 @@ import {
     RESET_TOKEN_TTL_MINUTES, RESET_RESEND_SECONDS, RESET_MAX_PER_WINDOW,
 } from '../services/password-setup.js';
 import { setCustomerPassword, findCustomerByEmail } from '../services/shopify-admin.js';
-import { sendVerificationCode, sendAccountWelcome, sendPasswordReset } from '../services/email.js';
+import { sendVerificationCode, sendPasswordReset } from '../services/email.js';
+import { accountsHere, shopifyHasAccounts } from '../services/account-mode.js';
+import { GUEST_PASSWORD, findAccount, hasNoPassword, openAccount, signIn } from '../services/accounts.js';
+import { readAccount, readProfile } from '../services/address-book.js';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 
 const router = Router();
 
-// Exchange a Shopify customer access token for a backend JWT.
-// The frontend authenticates with Shopify (login/signup/password reset all live
-// there); this bridge gives it access to our own APIs (payment, orders, wishlist).
 /**
  * A checkout session for someone who has not signed in.
  *
@@ -43,7 +43,6 @@ const router = Router();
  * and until then the session can only see orders that session itself placed.
  */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const GUEST_PASSWORD = '!guest';
 
 /**
  * Email verification by code.
@@ -222,8 +221,8 @@ router.post('/email/code', async (req, res) => {
         // "You just tried to sign in" goes only to accounts that are at that
         // step. Anyone can call this with any address, and to somebody who
         // did not try it would read as a scam.
-        const signIn = req.body?.purpose === 'signin' && LOGIN_CODE_ENABLED && await hasNoPassword(email);
-        const sent = await mailCode(email, { signIn });
+        const atSignIn = req.body?.purpose === 'signin' && !shopifyHasAccounts() && await hasNoPassword(email);
+        const sent = await mailCode(email, { signIn: atSignIn });
         return res.status(sent.status).json(sent.body);
     } catch (err) {
         console.error('verification code error:', err);
@@ -309,8 +308,8 @@ router.post('/email/verify', async (req, res) => {
  * Shopify from a console and register an address they had never proved. The
  * only route to an account now runs through here, and here it is refused.
  *
- * The password is relayed to Shopify and never stored by us. Our users table
- * holds '!shopify' in that column precisely so there is nothing to leak.
+ * The password is never stored, only a hash of it (services/password.js).
+ * Shopify gets the account too, for as long as it is kept in step.
  */
 router.post('/signup', async (req, res) => {
     try {
@@ -357,58 +356,49 @@ router.post('/signup', async (req, res) => {
             acceptsMarketing: req.body?.acceptsMarketing === true,
         };
 
-        try {
+        if (shopifyHasAccounts()) {
             try {
-                await createCustomer(details);
+                try {
+                    await createCustomer(details);
+                } catch (err) {
+                    // 403 means the write_customers scope is not granted — never
+                    // added, or dropped by a reinstall, which has happened on this
+                    // store before. Falling back keeps people able to register;
+                    // the only thing lost is the suppression, so they get
+                    // Shopify's welcome as well as ours until it is restored.
+                    //
+                    // Refusing instead would turn a missing scope into "nobody can
+                    // open an account", which is a far worse outcome than a
+                    // duplicate email.
+                    if (err.status !== 403) throw err;
+                    console.error('write_customers missing — falling back to the Storefront API:', err.message);
+                    notifySlackError(
+                        'Signups are falling back to the Storefront API: the Shopify app is missing '
+                        + 'write_customers, so new customers are getting Shopify\'s welcome email too',
+                        err
+                    ).catch(() => {});
+                    await createCustomerViaStorefront(details);
+                }
             } catch (err) {
-                // 403 means the write_customers scope is not granted — never
-                // added, or dropped by a reinstall, which has happened on this
-                // store before. Falling back keeps people able to register;
-                // the only thing lost is the suppression, so they get
-                // Shopify's welcome as well as ours until it is restored.
-                //
-                // Refusing instead would turn a missing scope into "nobody can
-                // open an account", which is a far worse outcome than a
-                // duplicate email.
-                if (err.status !== 403) throw err;
-                console.error('write_customers missing — falling back to the Storefront API:', err.message);
-                notifySlackError(
-                    'Signups are falling back to the Storefront API: the Shopify app is missing '
-                    + 'write_customers, so new customers are getting Shopify\'s welcome email too',
-                    err
-                ).catch(() => {});
-                await createCustomerViaStorefront(details);
+                // Shopify's own wording is not written for customers, so the case
+                // worth distinguishing is mapped and the rest stay generic.
+                if (/has already been taken|already exists|TAKEN/i.test(err.message)
+                    || err.shopifyCodes?.includes('TAKEN')) {
+                    return res.status(409).json({ error: 'accountExists' });
+                }
+                throw err;
             }
-        } catch (err) {
-            // Shopify's own wording is not written for customers, so the case
-            // worth distinguishing is mapped and the rest stay generic.
-            if (/has already been taken|already exists|TAKEN/i.test(err.message)
-                || err.shopifyCodes?.includes('TAKEN')) {
-                return res.status(409).json({ error: 'accountExists' });
-            }
-            throw err;
+        } else if (await findAccount(email)) {
+            return res.status(409).json({ error: 'accountExists' });
         }
 
-        // Keep our own hash of the password, for the day Shopify stops being
-        // the thing that knows it.
+        // The account here, with a hash of the password. Only the name fields
+        // and the hash: a row that was a guest's stays marked as one until the
+        // sign-in that follows claims it and ends the guest's sessions.
         //
-        // This is the only point in the system where a customer's password
-        // passes through our server, so it is the only chance to record one
-        // without asking them for it again. Nothing verifies against it yet;
-        // login still goes to Shopify. It accumulates so that when identity
-        // moves here, most customers already have a working password and
-        // never see a reset email.
-        //
-        // The row may not exist: signup creates the Shopify customer, and
-        // /shopify-login is what normally upserts locally. Insert it here so
-        // the hash has somewhere to live, touching only the name fields and
-        // the hash — the password sentinel and token_version belong to
-        // /shopify-login's guest-claim logic and are left to it.
-        //
-        // Deliberately after Shopify succeeded and before the response, but
-        // never fatal: a customer whose account exists must not be told
-        // signup failed because we could not write a hash they do not yet
-        // know they need.
+        // While Shopify has the account too this is not fatal: it exists, so
+        // nobody may be told that signup failed, and the hash is taken at
+        // sign-in instead. Without Shopify this row is the account.
         try {
             const hash = await hashPassword(password);
             await run(
@@ -428,11 +418,24 @@ router.post('/signup', async (req, res) => {
             // from a password operation, and nothing from that path should be
             // able to carry a fragment of one into a chat message.
             console.error(`Could not store a password hash for a new account: ${hashErr.message}`);
+            if (!shopifyHasAccounts()) {
+                return res.status(500).json({ error: 'Could not create your account. Please try again.' });
+            }
         }
 
-        // No session is issued here. The browser signs in through Shopify
-        // exactly as it always has, which keeps one path to a customer token
-        // instead of two, and that sign-in is what sends our welcome.
+        // Shopify keeps this answer while it has the accounts.
+        if (details.acceptsMarketing && !shopifyHasAccounts()) {
+            await run(
+                `INSERT INTO newsletter (email, source, consent_ip) VALUES ($1, 'account', $2)
+                 ON CONFLICT (email) DO UPDATE SET unsubscribed_at = NULL,
+                     source = EXCLUDED.source, consent_ip = EXCLUDED.consent_ip
+                 WHERE newsletter.unsubscribed_at IS NOT NULL`,
+                [email, req.ip]
+            ).catch((err) => console.error('Newsletter consent at signup not stored:', err.message));
+        }
+
+        // No session is issued here. The browser signs in next, as anyone
+        // else does, and that sign-in is what sends our welcome.
         return res.status(201).json({ created: true });
     } catch (err) {
         console.error('signup error:', err);
@@ -495,11 +498,13 @@ router.post('/password-reset/request', async (req, res) => {
             return res.json({ sent: true });
         }
 
-        // Shopify is still the account system, so it decides who has one.
+        // Whoever keeps the accounts decides who has one; Shopify also knows
+        // customers who have never signed in here.
         // An address with no customer gets no mail and the same reply: this
         // endpoint must not become a way to post mail to strangers, which is
         // what sending to anything typed into the form would make it.
-        const customer = await findCustomerByEmail(email);
+        const customer = (accountsHere() && await findAccount(email))
+            || (shopifyHasAccounts() ? await findCustomerByEmail(email) : null);
         if (!customer) return res.json({ sent: true });
 
         const token = await issueResetToken(email);
@@ -550,47 +555,54 @@ router.post('/password-reset/request', async (req, res) => {
  * @returns {Promise<{status: number, body: object}>} what to answer
  */
 async function savePassword(email, password) {
-    // Shopify first. If it fails the customer still cannot log in, so
-    // there is nothing to be gained by storing our hash and reporting
-    // success — that would leave them believing a password works when it
-    // does not.
-    let customerId;
-    try {
-        customerId = await setCustomerPassword(email, password);
-    } catch (err) {
-        console.error(`Shopify refused a password change for a customer: ${err.message}`);
-        notifySlackError(
-            'A customer could not set their password — Shopify refused the change',
-            new Error(`setCustomerPassword failed for one customer: ${err.message}`)
-        ).catch(() => {});
-        return { status: 502, body: { error: 'We could not save that password. Please try again shortly.' } };
-    }
-    if (!customerId) {
-        console.error('password setup: no Shopify customer exists for an address in our users table');
-        return { status: 409, body: { error: 'noAccount' } };
+    if (shopifyHasAccounts()) {
+        // Shopify first. If it fails and it checks passwords, the customer
+        // still cannot log in; if it is our second opinion, the old password
+        // would go on working. Either way, nothing may be reported as saved.
+        let customerId;
+        try {
+            customerId = await setCustomerPassword(email, password);
+        } catch (err) {
+            console.error(`Shopify refused a password change for a customer: ${err.message}`);
+            notifySlackError(
+                'A customer could not set their password — Shopify refused the change',
+                new Error(`setCustomerPassword failed for one customer: ${err.message}`)
+            ).catch(() => {});
+            return { status: 502, body: { error: 'We could not save that password. Please try again shortly.' } };
+        }
+        if (!customerId && !(accountsHere() && await findAccount(email))) {
+            console.error('password setup: no Shopify customer exists for an address in our users table');
+            return { status: 409, body: { error: 'noAccount' } };
+        }
     }
 
-    // Ours, alongside. Not fatal if it fails: the customer's password now
-    // works, which is what they came to do, and a missing hash only means
-    // that they are asked for a code once more after Shopify is gone.
     try {
         const hash = await hashPassword(password);
         // Upsert, not an UPDATE. A customer created in the Shopify admin
         // who has never signed in has no row here, and an UPDATE would
         // match nothing and silently drop the hash for exactly the people
         // this is for.
+        //
+        // The new version ends every session there is: whoever changes a
+        // password because somebody else knows it wants that person out.
         await run(
             `INSERT INTO users (email, password, password_hash, password_hash_set_at)
              VALUES ($1, '!shopify', $2, now())
              ON CONFLICT (email) DO UPDATE SET
                 password_hash = EXCLUDED.password_hash,
                 password_hash_set_at = now(),
+                token_version = users.token_version + 1,
                 password = CASE WHEN users.password = '!guest' THEN '!shopify'
                                 ELSE users.password END`,
             [email, hash]
         );
     } catch (hashErr) {
         console.error(`Could not store a password hash after setup: ${hashErr.message}`);
+        // Not fatal while Shopify checks passwords: it has the new one, and
+        // we take the hash at their next sign-in.
+        if (accountsHere()) {
+            return { status: 500, body: { error: 'We could not save that password. Please try again shortly.' } };
+        }
     }
     return { status: 200, body: { ok: true } };
 }
@@ -725,35 +737,41 @@ async function captureLoginPassword(email, password) {
 const SERVER_LOGIN_ENABLED = process.env.SERVER_LOGIN === 'true';
 
 /**
- * Signing in to an account whose password we have never seen.
+ * Sign in to an account kept here, and get our session.
  *
- * Shopify will not hand over its passwords. While it checks them that costs
- * nothing: whoever signs in is remembered here (captureLoginPassword) and
- * notices nothing. Whoever has not come back by the day Shopify is left has
- * an account that no password opens. Rather than writing to them out of the
- * blue, which reads as a scam, we wait until they try: the refused sign-in
- * sends a code to their inbox, and the code lets them choose a password.
- *
- * What they typed is never accepted for having been typed. There is nothing
- * to check it against, so only the code says whose account this is.
+ * Somebody whose password we never had, once Shopify is not asked any more,
+ * has an account that no password opens. Rather than writing to them out of
+ * the blue, which reads as a scam, we wait until they try: the refused
+ * sign-in sends a code to their inbox, and the code lets them choose a
+ * password. What they typed is never accepted for having been typed.
  *
  * An address we do not know gets the same refusal as a wrong password. Only
  * the few accounts still without a password answer differently, and they
  * have to, or the customer would not know to look for the code.
- *
- * SHIPPED DARK: SERVER_LOGIN_CODE=true on Railway turns it on, together with
- * leaving Shopify and not before. Until then a refusal from Shopify is
- * a wrong password and should say so.
  */
-const LOGIN_CODE_ENABLED = process.env.SERVER_LOGIN_CODE === 'true';
+async function ownLogin(email, password, res) {
+    const { user, noPassword } = await signIn(email, password);
+    if (user) {
+        return res.json({
+            token: signToken(user.id, user.email, user.token_version, null, ACCOUNT_TOKEN_TTL),
+            account: await readAccount(user.id) || await readProfile(user.id),
+        });
+    }
+    if (!noPassword) return res.status(401).json({ error: 'Incorrect email or password.' });
 
-/** An account, not a guest's address, with no password kept here. */
-const hasNoPassword = async (email) => Boolean(await get(
-    'SELECT 1 FROM users WHERE email = $1 AND password <> $2 AND password_hash IS NULL', [email, GUEST_PASSWORD]
-));
+    const sent = await mailCode(email, { signIn: true });
+    if (sent.status === 502) return res.status(502).json(sent.body);
+    // 428, as /signup and /guest answer: a step is missing. Over the limits
+    // it is the same step, because a code sent a moment ago still works.
+    return res.status(428).json({
+        error: 'We have updated our sign-in. Please enter the code we emailed you, then choose a password.',
+        codeNeeded: true,
+        ...(sent.status === 200 ? {} : { notSent: sent.body.error }),
+    });
+}
 
 router.post('/login', async (req, res) => {
-    if (!SERVER_LOGIN_ENABLED) {
+    if (!SERVER_LOGIN_ENABLED && !accountsHere()) {
         return res.status(503).json({ disabled: true });
     }
     try {
@@ -763,20 +781,14 @@ router.post('/login', async (req, res) => {
             return res.status(400).json({ error: 'Enter your email and password.' });
         }
 
-        const { token, errors } = await createCustomerAccessToken(email, password);
-
-        if (!token && LOGIN_CODE_ENABLED && await hasNoPassword(email)) {
-            const sent = await mailCode(email, { signIn: true });
-            if (sent.status === 502) return res.status(502).json(sent.body);
-            // 428, as /signup and /guest answer: a step is missing. Over the
-            // limits it is the same step, because a code sent a moment ago
-            // still works.
-            return res.status(428).json({
-                error: 'We have updated our sign-in. Please enter the code we emailed you, then choose a password.',
-                codeNeeded: true,
-                ...(sent.status === 200 ? {} : { notSent: sent.body.error }),
-            });
+        // `ownSession` is how a page says it knows what to do with one. A tab
+        // opened before this existed gets a Shopify session, as it expects.
+        if (accountsHere() && req.body?.ownSession === true) return await ownLogin(email, password, res);
+        if (!shopifyHasAccounts()) {
+            return res.status(409).json({ error: 'Please refresh this page, then sign in.' });
         }
+
+        const { token, errors } = await createCustomerAccessToken(email, password);
 
         // Shopify's own wording, passed through. The customer should read
         // exactly what they read before this moved.
@@ -802,6 +814,7 @@ router.post('/login', async (req, res) => {
         // 503 rather than 500 so the client falls back and signs the customer
         // in the old way instead of showing them a failure we caused.
         console.error('server-side login failed, client will fall back:', err.message);
+        if (!shopifyHasAccounts()) return res.status(500).json({ error: 'Something went wrong. Please try again.' });
         notifySlackError('Server-side login failed; clients are falling back to Shopify', err)
             .catch(() => {});
         return res.status(503).json({ disabled: false, unavailable: true });
@@ -816,7 +829,7 @@ router.post('/login', async (req, res) => {
  * cannot be used to change it: that is what a reset link is for.
  */
 router.post('/login/password', async (req, res) => {
-    if (!LOGIN_CODE_ENABLED) return res.status(503).json({ disabled: true });
+    if (shopifyHasAccounts()) return res.status(503).json({ disabled: true });
     try {
         const email = String(req.body?.email || '').trim().toLowerCase();
         const password = String(req.body?.password || '');
@@ -907,6 +920,10 @@ router.post('/guest', async (req, res) => {
     }
 });
 
+/**
+ * Exchange a Shopify customer session for one of ours: for a browser that
+ * signed in through Shopify, now or before accounts were kept here.
+ */
 router.post('/shopify-login', async (req, res) => {
     try {
         const { customerAccessToken } = req.body;
@@ -914,55 +931,16 @@ router.post('/shopify-login', async (req, res) => {
             return res.status(400).json({ error: 'customerAccessToken is required' });
         }
 
+        // Once Shopify is not told of new passwords, a session from there may
+        // have been opened with an old one.
+        if (!shopifyHasAccounts()) return res.status(401).json({ error: 'Please sign in again.' });
+
         const customer = await getCustomerByToken(customerAccessToken);
         if (!customer?.email) {
             return res.status(401).json({ error: 'Invalid or expired Shopify session' });
         }
 
-        // Upsert keyed by email — atomic, so two concurrent exchanges for the
-        // same brand-new account (e.g. signup + an immediate checkout retry)
-        // can't race a select-then-insert and collide on the email unique constraint.
-        const user = await get(
-            `INSERT INTO users (email, password, first_name, last_name, phone)
-             VALUES ($1, $2, $3, $4, $5)
-             ON CONFLICT (email) DO UPDATE SET
-                first_name = COALESCE(NULLIF(EXCLUDED.first_name, ''), users.first_name),
-                last_name = COALESCE(NULLIF(EXCLUDED.last_name, ''), users.last_name),
-                phone = COALESCE(NULLIF(EXCLUDED.phone, ''), users.phone),
-                -- Claiming a row that was only ever a guest: take ownership of
-                -- it and invalidate every guest token issued against it. The
-                -- token signed below carries the bumped version, so this
-                -- session stays valid and only the older ones die.
-                password = CASE WHEN users.password = '!guest' THEN '!shopify' ELSE users.password END,
-                token_version = CASE WHEN users.password = '!guest'
-                                     THEN users.token_version + 1
-                                     ELSE users.token_version END
-             RETURNING *`,
-            [customer.email, '!shopify', customer.firstName || '', customer.lastName || '', customer.phone || '']
-        );
-
-        // Our own welcome, for an account we have not welcomed before.
-        //
-        // Here rather than on the client because this endpoint has already
-        // validated a real Shopify customer token: the browser cannot ask for
-        // a welcome email to an address it does not own, which an endpoint
-        // the client called directly would allow.
-        //
-        // The UPDATE is the claim. Two tabs finishing signup together both
-        // reach this line, and only the one that flips the column sends —
-        // the same shape as every other send-once in this codebase.
-        const claimed = await run(
-            `UPDATE users SET welcomed_at = now() WHERE id = $1 AND welcomed_at IS NULL`,
-            [user.id]
-        );
-        if (claimed.rowCount > 0) {
-            // Not awaited: a mail failure must not turn a successful login
-            // into an error. The column stays set either way — a welcome is
-            // not worth retrying into a possible duplicate.
-            sendAccountWelcome({ email: user.email, firstName: customer.firstName })
-                .catch((err) => console.error(`Welcome email to ${user.email} failed:`, err.message));
-        }
-
+        const user = await openAccount(customer);
         const token = signToken(user.id, user.email, user.token_version);
         res.json({
             token,
@@ -973,6 +951,15 @@ router.post('/shopify-login', async (req, res) => {
         notifySlackError('shopify-login failed', err).catch(() => {});
         res.status(500).json({ error: 'Login failed. Please try again.' });
     }
+});
+
+/**
+ * A fresh session for an account that still has a good one, so that somebody
+ * who comes by every few weeks is not asked to sign in each time.
+ */
+router.post('/renew', authenticate, async (req, res) => {
+    if (req.user.gsid) return res.status(403).json({ error: 'Please sign in first.' });
+    res.json({ token: signToken(req.user.id, req.user.email, req.user.tokenVersion, null, ACCOUNT_TOKEN_TTL) });
 });
 
 // Revoke every backend token issued to the caller.

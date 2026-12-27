@@ -49,11 +49,17 @@ Rules, all in [server/services/stock.js](server/services/stock.js):
 - Once order numbers have been given out here they always are, even after going back to Shopify.
 - While ours are in charge, [server/services/shopify-mirror.js](server/services/shopify-mirror.js) keeps Shopify's stock and prices the same, so going back is safe, and undoes and reports edits made in Shopify.
 
-### Auth bridge
+### Who keeps customers' accounts
 
-Users log in with Shopify customer accounts ([src/context/AuthContext.jsx](src/context/AuthContext.jsx)). The backend requires its own JWT: after Shopify login, the frontend calls `POST /api/auth/shopify-login`, which validates the Shopify customer token server-side, upserts a local user, and issues a 30-day backend JWT (stored as `morbei_token` in localStorage, attached by `apiFetch`). Two tokens exist — don't confuse them.
+Either Shopify or this server, decided by two Railway variables and explained in [server/services/account-mode.js](server/services/account-mode.js). `/api/health/ready` shows `signIn`.
 
-Passwords are saved here as hashes when somebody signs in, signs up or resets (`users.password_hash`), because Shopify will not export its own. For an account that still has none, `SERVER_LOGIN_CODE=true` on Railway makes a refused sign-in email a six-digit code, and the code lets them choose a password (`/api/auth/login`, then `/email/verify`, then `/login/password`). It is off, and is to be turned on when sign-in leaves Shopify, not before: until then a refusal means a wrong password. Customers are never emailed about passwords unless they have just tried to sign in or asked for a reset.
+- **Neither set:** Shopify checks passwords. The browser holds a Shopify token and exchanges it (`POST /api/auth/shopify-login`) for our own JWT. Two tokens exist; don't confuse them.
+- **`SERVER_ACCOUNTS=true`** (needs `SERVER_ADDRESS_BOOK`): we check passwords ([server/services/accounts.js](server/services/accounts.js)) and the browser holds only our JWT (30 days, renewed on visits). Shopify is asked only about a password we don't have or don't recognise, and is still told of new accounts and passwords, so unsetting it goes back. Browsers signed in the old way change over by themselves.
+- **`SERVER_LOGIN_CODE=true` as well:** Shopify is not asked or told anything about customers, and an account whose password we never had gets a six-digit code by email when its owner tries to sign in. No way back. Before it: copy the customers, addresses and newsletter list that only Shopify has.
+
+Our JWT is `morbei_token` in localStorage, attached by `apiFetch`. "Signed in with our session" means that token belongs to an account and there is no Shopify token. All of it is in [src/context/AuthContext.jsx](src/context/AuthContext.jsx). `users.password` never holds a password, only the kind of row (`!guest` or `!shopify`, which means any account); the hash is in `users.password_hash`. Bumping `users.token_version` ends every session; a new password does that.
+
+Customers are never emailed about passwords unless they have just tried to sign in or asked for a reset.
 
 ### The money path (handle with care)
 

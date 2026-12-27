@@ -3,9 +3,10 @@ import { authenticate } from '../middleware/auth.js';
 import { getCustomerAddresses } from '../services/shopify-storefront.js';
 import { notifySlackError } from '../services/slack.js';
 import {
-    addressBookEnabled, addressProblem, readAccount, importAddresses,
+    addressBookEnabled, addressProblem, readAccount, readProfile, importAddresses,
     addAddress, updateAddress, deleteAddress, setDefaultAddress,
 } from '../services/address-book.js';
+import { accountsHere } from '../services/account-mode.js';
 
 /** The signed-in customer's details and saved addresses. See services/address-book.js. */
 const router = Router();
@@ -31,10 +32,16 @@ const handle = (what, fn) => async (req, res) => {
     }
 };
 
-/** Answer a change with the whole account, so the page never shows a guess. */
+/**
+ * Answer a change with the whole account, so the page never shows a guess.
+ * `signIn: 'ours'` tells the browser that the session it asked with is all it
+ * needs, and it lets go of a Shopify one. With 428 it is told who the
+ * customer is all the same: a browser with only our session cannot ask Shopify.
+ */
 const answer = async (req, res, status = 200) => {
     const account = await readAccount(req.user.id);
-    return account ? res.status(status).json(account) : res.status(428).json(NOT_COPIED);
+    if (!account) return res.status(428).json({ ...NOT_COPIED, account: await readProfile(req.user.id) });
+    return res.status(status).json({ ...account, ...(accountsHere() ? { signIn: 'ours' } : {}) });
 };
 
 const idOf = (req) => (/^\d{1,9}$/.test(req.params.id) ? Number(req.params.id) : null);
