@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 MORBEI — a fashion e-commerce store. Two apps in one repo, each with its own package.json:
 
-- **Root** — React 19 SPA (Vite, react-router-dom, plain CSS files per page). Deployed to Vercel.
+- **Root** — React 19 SPA (Vite, react-router-dom, plain CSS files per page). Served by Railway as a static website (service `morbei-website-trial`), which reads `vercel.json` for rewrites and headers and deploys from `main`. An Edge Rule there sends morbei.com to www.morbei.com. The domain's DNS, email records included, is still at Vercel, and Vercel still builds a spare copy.
 - **server/** — Express 5 backend (ESM). Deployed to Railway with Railway Postgres.
 
 No test suite exists.
