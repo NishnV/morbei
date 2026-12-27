@@ -121,6 +121,63 @@ function emailProofValid(proof, email) {
 }
 
 /**
+ * Mail a fresh code to an address, within its limits.
+ *
+ * @returns {Promise<{status: number, body: object}>} what to answer whoever asked
+ */
+async function mailCode(email, { signIn = false } = {}) {
+    const existing = await get('SELECT * FROM email_codes WHERE email = $1', [email]);
+    if (existing) {
+        const sinceSent = (Date.now() - new Date(existing.last_sent_at)) / 1000;
+        if (sinceSent < CODE_RESEND_SECONDS) {
+            return { status: 429, body: {
+                error: `Please wait ${Math.ceil(CODE_RESEND_SECONDS - sinceSent)} seconds before asking for another code.`,
+                retryAfter: Math.ceil(CODE_RESEND_SECONDS - sinceSent),
+            } };
+        }
+        const windowAge = (Date.now() - new Date(existing.window_started_at)) / 60000;
+        if (windowAge < CODE_WINDOW_MINUTES && existing.sent_count >= CODE_MAX_PER_WINDOW) {
+            return { status: 429, body: {
+                error: 'Too many codes requested for this address. Please try again later.',
+            } };
+        }
+    }
+
+    // randomInt, not Math.random: this is a credential, however short.
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    const windowExpired = !existing
+        || (Date.now() - new Date(existing.window_started_at)) / 60000 >= CODE_WINDOW_MINUTES;
+
+    await run(
+        `INSERT INTO email_codes (email, code_hash, expires_at)
+         VALUES ($1, $2, now() + make_interval(mins => $3::int))
+         ON CONFLICT (email) DO UPDATE SET
+            code_hash = EXCLUDED.code_hash,
+            expires_at = EXCLUDED.expires_at,
+            -- A new code starts its own attempt budget; the send budget
+            -- carries on, or restarts if the hour has rolled over.
+            attempts = 0,
+            sent_count = CASE WHEN $4 THEN 1 ELSE email_codes.sent_count + 1 END,
+            window_started_at = CASE WHEN $4 THEN now() ELSE email_codes.window_started_at END,
+            last_sent_at = now()`,
+        [email, hashCode(email, code), CODE_TTL_MINUTES, windowExpired]
+    );
+
+    try {
+        await sendVerificationCode(email, code, CODE_TTL_MINUTES, { signIn });
+    } catch (err) {
+        // The row is left in place: it records the attempt against the
+        // limits, and the customer can ask again in a minute. Telling
+        // them it worked when it did not would leave them staring at an
+        // empty inbox.
+        console.error(`Verification code to ${email} failed:`, err.message);
+        return { status: 502, body: { error: 'We could not send the code. Please try again in a moment.' } };
+    }
+
+    return { status: 200, body: { sent: true, expiresInMinutes: CODE_TTL_MINUTES } };
+}
+
+/**
  * POST /api/auth/email/code — send a code, or explain why not.
  *
  * Answers identically whether or not the address is already known to us. It
@@ -139,9 +196,10 @@ router.post('/email/code', async (req, res) => {
         //
         // Not for signup. Remembering is fine for a guest checkout, whose
         // session can only reach what it buys; an account is the whole
-        // address, so it needs a code from whoever is asking now. The
-        // per-address limits below apply to these sends like any other.
-        const forSignup = req.body?.purpose === 'signup';
+        // address, so it needs a code from whoever is asking now. The same
+        // goes for choosing a first password at sign-in. The per-address
+        // limits apply to these sends like any other.
+        const forSignup = ['signup', 'signin'].includes(req.body?.purpose);
         if (!forSignup && (await isVerified(email))) return res.json({ verified: true });
 
         if (!(await domainAcceptsMail(email))) {
@@ -161,55 +219,12 @@ router.post('/email/code', async (req, res) => {
             });
         }
 
-        const existing = await get('SELECT * FROM email_codes WHERE email = $1', [email]);
-        if (existing) {
-            const sinceSent = (Date.now() - new Date(existing.last_sent_at)) / 1000;
-            if (sinceSent < CODE_RESEND_SECONDS) {
-                return res.status(429).json({
-                    error: `Please wait ${Math.ceil(CODE_RESEND_SECONDS - sinceSent)} seconds before asking for another code.`,
-                    retryAfter: Math.ceil(CODE_RESEND_SECONDS - sinceSent),
-                });
-            }
-            const windowAge = (Date.now() - new Date(existing.window_started_at)) / 60000;
-            if (windowAge < CODE_WINDOW_MINUTES && existing.sent_count >= CODE_MAX_PER_WINDOW) {
-                return res.status(429).json({
-                    error: 'Too many codes requested for this address. Please try again later.',
-                });
-            }
-        }
-
-        // randomInt, not Math.random: this is a credential, however short.
-        const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
-        const windowExpired = !existing
-            || (Date.now() - new Date(existing.window_started_at)) / 60000 >= CODE_WINDOW_MINUTES;
-
-        await run(
-            `INSERT INTO email_codes (email, code_hash, expires_at)
-             VALUES ($1, $2, now() + make_interval(mins => $3::int))
-             ON CONFLICT (email) DO UPDATE SET
-                code_hash = EXCLUDED.code_hash,
-                expires_at = EXCLUDED.expires_at,
-                -- A new code starts its own attempt budget; the send budget
-                -- carries on, or restarts if the hour has rolled over.
-                attempts = 0,
-                sent_count = CASE WHEN $4 THEN 1 ELSE email_codes.sent_count + 1 END,
-                window_started_at = CASE WHEN $4 THEN now() ELSE email_codes.window_started_at END,
-                last_sent_at = now()`,
-            [email, hashCode(email, code), CODE_TTL_MINUTES, windowExpired]
-        );
-
-        try {
-            await sendVerificationCode(email, code, CODE_TTL_MINUTES);
-        } catch (err) {
-            // The row is left in place: it records the attempt against the
-            // limits, and the customer can ask again in a minute. Telling
-            // them it worked when it did not would leave them staring at an
-            // empty inbox.
-            console.error(`Verification code to ${email} failed:`, err.message);
-            return res.status(502).json({ error: 'We could not send the code. Please try again in a moment.' });
-        }
-
-        return res.json({ sent: true, expiresInMinutes: CODE_TTL_MINUTES });
+        // "You just tried to sign in" goes only to accounts that are at that
+        // step. Anyone can call this with any address, and to somebody who
+        // did not try it would read as a scam.
+        const signIn = req.body?.purpose === 'signin' && LOGIN_CODE_ENABLED && await hasNoPassword(email);
+        const sent = await mailCode(email, { signIn });
+        return res.status(sent.status).json(sent.body);
     } catch (err) {
         console.error('verification code error:', err);
         notifySlackError('sending a verification code failed', err).catch(() => {});
@@ -229,7 +244,7 @@ router.post('/email/verify', async (req, res) => {
         // For signup the code is always checked, even for an address already
         // on record: the answer wanted is "did this caller receive the code",
         // not "has anyone ever". No proof is issued on this shortcut.
-        const forSignup = req.body?.purpose === 'signup';
+        const forSignup = ['signup', 'signin'].includes(req.body?.purpose);
         if (!forSignup && (await isVerified(email))) return res.json({ verified: true });
 
         const row = await get('SELECT * FROM email_codes WHERE email = $1', [email]);
@@ -427,24 +442,6 @@ router.post('/signup', async (req, res) => {
 });
 
 /**
- * Set a password from the emailed link.
- *
- * Exists because Shopify will not hand over its password hashes, so the
- * customers who already have accounts are the ones we can never capture by
- * hashing at signup. They have to choose a password once, deliberately, and
- * this is where that happens.
- *
- * The password is written to BOTH Shopify and our own hash. Shopify because
- * it is still what logins authenticate against, so a password stored only
- * here would authenticate nothing and we would have asked the customer to do
- * something with no effect. Ours because that is the entire point of the
- * exercise — after this, their credential belongs to us and the migration
- * costs them nothing.
- *
- * GET-shaped check first so the page can tell someone with a dead link
- * before they have typed a password into it.
- */
-/**
  * "I forgot my password" — handled here instead of by Shopify.
  *
  * The flow it replaces barely worked. Shopify's customerRecover mails a link
@@ -547,11 +544,58 @@ router.post('/password-reset/request', async (req, res) => {
 });
 
 /**
- * The landing pages for both kinds of password link — the migration email's
- * and the reset email's — share these two endpoints, because the act is the
- * same: prove you can read the inbox, then choose a password. One tested
- * path is worth more than two that drift.
+ * Write a password the customer has just chosen, once they have proved the
+ * inbox is theirs. The emailed link and the sign-in code both end here.
+ *
+ * @returns {Promise<{status: number, body: object}>} what to answer
  */
+async function savePassword(email, password) {
+    // Shopify first. If it fails the customer still cannot log in, so
+    // there is nothing to be gained by storing our hash and reporting
+    // success — that would leave them believing a password works when it
+    // does not.
+    let customerId;
+    try {
+        customerId = await setCustomerPassword(email, password);
+    } catch (err) {
+        console.error(`Shopify refused a password change for a customer: ${err.message}`);
+        notifySlackError(
+            'A customer could not set their password — Shopify refused the change',
+            new Error(`setCustomerPassword failed for one customer: ${err.message}`)
+        ).catch(() => {});
+        return { status: 502, body: { error: 'We could not save that password. Please try again shortly.' } };
+    }
+    if (!customerId) {
+        console.error('password setup: no Shopify customer exists for an address in our users table');
+        return { status: 409, body: { error: 'noAccount' } };
+    }
+
+    // Ours, alongside. Not fatal if it fails: the customer's password now
+    // works, which is what they came to do, and a missing hash only means
+    // that they are asked for a code once more after Shopify is gone.
+    try {
+        const hash = await hashPassword(password);
+        // Upsert, not an UPDATE. A customer created in the Shopify admin
+        // who has never signed in has no row here, and an UPDATE would
+        // match nothing and silently drop the hash for exactly the people
+        // this is for.
+        await run(
+            `INSERT INTO users (email, password, password_hash, password_hash_set_at)
+             VALUES ($1, '!shopify', $2, now())
+             ON CONFLICT (email) DO UPDATE SET
+                password_hash = EXCLUDED.password_hash,
+                password_hash_set_at = now(),
+                password = CASE WHEN users.password = '!guest' THEN '!shopify'
+                                ELSE users.password END`,
+            [email, hash]
+        );
+    } catch (hashErr) {
+        console.error(`Could not store a password hash after setup: ${hashErr.message}`);
+    }
+    return { status: 200, body: { ok: true } };
+}
+
+/** The page behind the reset email's link: is the link good, and the new password. */
 router.post('/password-setup/check', async (req, res) => {
     try {
         const email = await emailForToken(req.body?.token);
@@ -583,57 +627,12 @@ router.post('/password-setup/complete', async (req, res) => {
             return res.status(410).json({ error: 'linkExpired' });
         }
 
-        // Shopify first. If it fails the customer still cannot log in, so
-        // there is nothing to be gained by storing our hash and reporting
-        // success — that would leave them believing a password works when it
-        // does not. Failing here leaves the token spent, which is deliberate:
-        // the alternative is a link that can be retried indefinitely against
-        // Shopify, and asking for a fresh email is the safer recovery.
-        let customerId;
-        try {
-            customerId = await setCustomerPassword(email, password);
-        } catch (err) {
-            // Hand the link back: the password was not changed, so burning
-            // their one link over someone else's outage would send a customer
-            // to support for no reason.
-            await releaseSetupToken(token).catch(() => {});
-            console.error(`Shopify refused a password change for a customer: ${err.message}`);
-            notifySlackError(
-                'A customer could not set their password — Shopify refused the change',
-                new Error(`setCustomerPassword failed for one customer: ${err.message}`)
-            ).catch(() => {});
-            return res.status(502).json({ error: 'We could not save that password. Please try again shortly.' });
-        }
-        if (!customerId) {
-            await releaseSetupToken(token).catch(() => {});
-            console.error('password setup: no Shopify customer exists for an address in our users table');
-            return res.status(409).json({ error: 'noAccount' });
-        }
-
-        // Ours, alongside. Not fatal if it fails: the customer's password now
-        // works, which is what they came to do, and a missing hash only costs
-        // us one more person to email at cutover.
-        try {
-            const hash = await hashPassword(password);
-            // Upsert, not an UPDATE. A customer created in the Shopify admin
-            // who has never signed in has no row here, and an UPDATE would
-            // match nothing and silently drop the hash for exactly the people
-            // this migration is for.
-            await run(
-                `INSERT INTO users (email, password, password_hash, password_hash_set_at)
-                 VALUES ($1, '!shopify', $2, now())
-                 ON CONFLICT (email) DO UPDATE SET
-                    password_hash = EXCLUDED.password_hash,
-                    password_hash_set_at = now(),
-                    password = CASE WHEN users.password = '!guest' THEN '!shopify'
-                                    ELSE users.password END`,
-                [email, hash]
-            );
-        } catch (hashErr) {
-            console.error(`Could not store a password hash after setup: ${hashErr.message}`);
-        }
-
-        return res.json({ ok: true });
+        const saved = await savePassword(email, password);
+        // Hand the link back: the password was not changed, so burning their
+        // one link over someone else's outage would send a customer to
+        // support for no reason.
+        if (saved.status !== 200) await releaseSetupToken(token).catch(() => {});
+        return res.status(saved.status).json(saved.body);
     } catch (err) {
         console.error('password setup failed:', err);
         notifySlackError('password setup failed', err).catch(() => {});
@@ -725,6 +724,34 @@ async function captureLoginPassword(email, password) {
  */
 const SERVER_LOGIN_ENABLED = process.env.SERVER_LOGIN === 'true';
 
+/**
+ * Signing in to an account whose password we have never seen.
+ *
+ * Shopify will not hand over its passwords. While it checks them that costs
+ * nothing: whoever signs in is remembered here (captureLoginPassword) and
+ * notices nothing. Whoever has not come back by the day Shopify is left has
+ * an account that no password opens. Rather than writing to them out of the
+ * blue, which reads as a scam, we wait until they try: the refused sign-in
+ * sends a code to their inbox, and the code lets them choose a password.
+ *
+ * What they typed is never accepted for having been typed. There is nothing
+ * to check it against, so only the code says whose account this is.
+ *
+ * An address we do not know gets the same refusal as a wrong password. Only
+ * the few accounts still without a password answer differently, and they
+ * have to, or the customer would not know to look for the code.
+ *
+ * SHIPPED DARK: SERVER_LOGIN_CODE=true on Railway turns it on, together with
+ * leaving Shopify and not before. Until then a refusal from Shopify is
+ * a wrong password and should say so.
+ */
+const LOGIN_CODE_ENABLED = process.env.SERVER_LOGIN_CODE === 'true';
+
+/** An account, not a guest's address, with no password kept here. */
+const hasNoPassword = async (email) => Boolean(await get(
+    'SELECT 1 FROM users WHERE email = $1 AND password <> $2 AND password_hash IS NULL', [email, GUEST_PASSWORD]
+));
+
 router.post('/login', async (req, res) => {
     if (!SERVER_LOGIN_ENABLED) {
         return res.status(503).json({ disabled: true });
@@ -737,6 +764,19 @@ router.post('/login', async (req, res) => {
         }
 
         const { token, errors } = await createCustomerAccessToken(email, password);
+
+        if (!token && LOGIN_CODE_ENABLED && await hasNoPassword(email)) {
+            const sent = await mailCode(email, { signIn: true });
+            if (sent.status === 502) return res.status(502).json(sent.body);
+            // 428, as /signup and /guest answer: a step is missing. Over the
+            // limits it is the same step, because a code sent a moment ago
+            // still works.
+            return res.status(428).json({
+                error: 'We have updated our sign-in. Please enter the code we emailed you, then choose a password.',
+                codeNeeded: true,
+                ...(sent.status === 200 ? {} : { notSent: sent.body.error }),
+            });
+        }
 
         // Shopify's own wording, passed through. The customer should read
         // exactly what they read before this moved.
@@ -765,6 +805,38 @@ router.post('/login', async (req, res) => {
         notifySlackError('Server-side login failed; clients are falling back to Shopify', err)
             .catch(() => {});
         return res.status(503).json({ disabled: false, unavailable: true });
+    }
+});
+
+/**
+ * POST /api/auth/login/password — the first password of an account that has
+ * none here, from whoever has just entered the code (see /email/verify).
+ *
+ * Once it is set the account is no longer without one, so the same proof
+ * cannot be used to change it: that is what a reset link is for.
+ */
+router.post('/login/password', async (req, res) => {
+    if (!LOGIN_CODE_ENABLED) return res.status(503).json({ disabled: true });
+    try {
+        const email = String(req.body?.email || '').trim().toLowerCase();
+        const password = String(req.body?.password || '');
+        if (password.length < 8) {
+            return res.status(400).json({ error: 'Please choose a password of at least 8 characters.' });
+        }
+        // First, so that nothing about an address is said to anyone who has
+        // not proved it is theirs.
+        if (!emailProofValid(req.body?.emailProof, email)) {
+            return res.status(428).json({ error: 'emailNotVerified' });
+        }
+        if (!(await hasNoPassword(email))) {
+            return res.status(409).json({ error: 'This account already has a password. Please sign in with it.' });
+        }
+        const saved = await savePassword(email, password);
+        return res.status(saved.status).json(saved.body);
+    } catch (err) {
+        console.error('first password failed:', err.message);
+        notifySlackError('Choosing a password at sign-in failed', err).catch(() => {});
+        return res.status(500).json({ error: 'Something went wrong. Please try again.' });
     }
 });
 

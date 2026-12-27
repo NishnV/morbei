@@ -69,7 +69,6 @@ const ROUTE_TITLES = [
   [/^\/profile/, 'ACCOUNT | MORBEI'],
   [/^\/wishlist/, 'WISHLIST | MORBEI'],
   [/^\/faqs/, 'FAQ | MORBEI'],
-  [/^\/set-password/, 'SET YOUR PASSWORD | MORBEI'],
   [/^\/feedback/, 'TELL US HOW WE DID | MORBEI'],
   [/^\/contact/, 'CONTACT | MORBEI'],
   [/^\/track/, 'TRACK ORDER | MORBEI'],
@@ -239,7 +238,6 @@ const AppContent = () => {
           {/* No RequireAuth: the customer cannot sign in yet — that is the
               problem this page exists to fix. The token in the link is what
               stands in for a session. */}
-          <Route path="/set-password" element={<SetPassword />} />
           {/* No RequireAuth: the token in the emailed link is the credential,
               and the customer may never have had an account. */}
           <Route path="/feedback" element={<Feedback />} />
@@ -249,12 +247,8 @@ const AppContent = () => {
           <Route path="/privacy" element={<PrivacyPolicy />} />
           <Route path="/terms" element={<Terms />} />
           <Route path="/unsubscribe" element={<Unsubscribe />} />
-          {/* Landing page for the reset link in our own recovery email. Same
-              component and same endpoints as the migration email's link —
-              choosing a password is one act however the link was triggered —
-              with only the copy for an expired link differing, because this
-              customer can ask for another one themselves. */}
-          <Route path="/account/new-password" element={<SetPassword reset />} />
+          {/* Landing page for the reset link in our own recovery email. */}
+          <Route path="/account/new-password" element={<SetPassword />} />
           {/* Landing pages for the reset link in Shopify's recovery email.
               Kept for links already sitting in inboxes, and as the fallback
               while SERVER_PASSWORD_RESET is off. The query-string form is what

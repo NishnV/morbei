@@ -53,6 +53,8 @@ Rules, all in [server/services/stock.js](server/services/stock.js):
 
 Users log in with Shopify customer accounts ([src/context/AuthContext.jsx](src/context/AuthContext.jsx)). The backend requires its own JWT: after Shopify login, the frontend calls `POST /api/auth/shopify-login`, which validates the Shopify customer token server-side, upserts a local user, and issues a 30-day backend JWT (stored as `morbei_token` in localStorage, attached by `apiFetch`). Two tokens exist — don't confuse them.
 
+Passwords are saved here as hashes when somebody signs in, signs up or resets (`users.password_hash`), because Shopify will not export its own. For an account that still has none, `SERVER_LOGIN_CODE=true` on Railway makes a refused sign-in email a six-digit code, and the code lets them choose a password (`/api/auth/login`, then `/email/verify`, then `/login/password`). It is off, and is to be turned on when sign-in leaves Shopify, not before: until then a refusal means a wrong password. Customers are never emailed about passwords unless they have just tried to sign in or asked for a reset.
+
 ### The money path (handle with care)
 
 Flow in [server/routes/payment.js](server/routes/payment.js):

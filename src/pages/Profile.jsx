@@ -8,6 +8,35 @@ import '../styles/verify.css';
 import SiteImage from '../components/SiteImage';
 import PasswordField from '../components/PasswordField';
 
+/** The six digits from the email, at sign-up and at sign-in. */
+const EmailCode = ({ title, note, code, setCode, busy, onSubmit, onAgain, onChangeEmail }) => (
+    <div className="co-verify">
+        <p className="co-verify-title">{title}</p>
+        {note && <p className="co-verify-note">{note}</p>}
+        <div className="co-verify-row">
+            <label className="visually-hidden" htmlFor="pr-code">Six-digit code</label>
+            <input
+                id="pr-code"
+                className="profile-auth-input co-verify-input"
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
+                onKeyDown={(e) => { if (e.key === 'Enter') onSubmit(); }}
+                placeholder="6-DIGIT CODE"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+            />
+            <button type="button" className="co-verify-btn" disabled={busy} onClick={onSubmit}>
+                {busy ? 'CHECKING…' : 'CONFIRM'}
+            </button>
+        </div>
+        <div className="co-verify-row">
+            <button type="button" className="co-verify-link" disabled={busy} onClick={onAgain}>SEND IT AGAIN</button>
+            <button type="button" className="co-verify-link" onClick={onChangeEmail}>CHANGE EMAIL</button>
+        </div>
+    </div>
+);
+
 const Profile = () => {
     const {
         customer, loading,
@@ -58,6 +87,14 @@ const Profile = () => {
         try {
             await login(form.email, form.password);
         } catch (err) {
+            // An account whose password we never had: the server has just
+            // mailed a code, which leads to choosing one.
+            if (err.data?.codeNeeded) {
+                setVerifyCode('');
+                setNewPassword('');
+                setFirstTime({ email: form.email.trim(), step: 'code' });
+                return;
+            }
             setMessage(err.message || 'Login failed');
         }
     };
@@ -121,6 +158,76 @@ const Profile = () => {
         } finally {
             setVerifyBusy(false);
         }
+    };
+
+    // Signing in to an account that has no password with us: { email, step },
+    // where step is 'code' and then 'password'. Null the rest of the time.
+    const [firstTime, setFirstTime] = useState(null);
+    const [newPassword, setNewPassword] = useState('');
+
+    const sendFirstCode = async (email) => {
+        setVerifyBusy(true);
+        setMessage('');
+        try {
+            await authAPI.sendCode(email, 'signin');
+            setMessage('We sent you a new code.');
+        } catch (err) {
+            setMessage(err.message || 'Could not send the code.');
+        } finally {
+            setVerifyBusy(false);
+        }
+    };
+
+    const submitFirstCode = async () => {
+        const code = verifyCode.trim();
+        if (!/^[0-9]{6}$/.test(code)) { setMessage('Enter the six digits from the email.'); return; }
+        setVerifyBusy(true);
+        try {
+            await authAPI.verifyEmail(firstTime.email, code, 'signin');
+            setMessage('');
+            setFirstTime({ ...firstTime, step: 'password' });
+        } catch (err) {
+            setMessage(err.message || 'That code is not right.');
+        } finally {
+            setVerifyCode('');
+            setVerifyBusy(false);
+        }
+    };
+
+    const submitFirstPassword = async (e) => {
+        e.preventDefault();
+        if (newPassword.length < 8) {
+            setMessage('Please choose a password of at least 8 characters.');
+            return;
+        }
+        setVerifyBusy(true);
+        setMessage('');
+        const { email } = firstTime;
+        try {
+            await authAPI.firstPassword(email, newPassword);
+        } catch (err) {
+            setVerifyBusy(false);
+            // Too long since the code was entered: that step again.
+            if (err.status === 428) {
+                setFirstTime({ email, step: 'code' });
+                sendFirstCode(email);
+            } else if (err.message === 'noAccount') {
+                setMessage('We could not find that account. Please contact us and we will sort it out.');
+            } else {
+                if (err.status === 409) setFirstTime(null); // it has one by now
+                setMessage(err.message);
+            }
+            return;
+        }
+        try {
+            await login(email, newPassword);
+        } catch {
+            setForm((p) => ({ ...p, password: '' }));
+            setMessage('Your password is saved. Please log in with it.');
+        }
+        setFirstTime(null);
+        setNewPassword('');
+        setVerifyBusy(false);
     };
 
     const useSuggestion = async () => {
@@ -447,34 +554,15 @@ const Profile = () => {
                         {/* The form is replaced, not supplemented: the account
                             is not created until the code comes back. */}
                         {verifyFor ? (
-                            <div className="co-verify">
-                                <p className="co-verify-title">CONFIRM YOUR EMAIL</p>
-                                <div className="co-verify-row">
-                                    <label className="visually-hidden" htmlFor="pr-code">Six-digit code</label>
-                                    <input
-                                        id="pr-code"
-                                        className="profile-auth-input co-verify-input"
-                                        value={verifyCode}
-                                        onChange={(e) => setVerifyCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
-                                        onKeyDown={(e) => { if (e.key === 'Enter') submitCode(); }}
-                                        placeholder="6-DIGIT CODE"
-                                        inputMode="numeric"
-                                        autoComplete="one-time-code"
-                                        autoFocus
-                                    />
-                                    <button type="button" className="co-verify-btn" disabled={verifyBusy} onClick={submitCode}>
-                                        {verifyBusy ? 'CHECKING…' : 'CONFIRM'}
-                                    </button>
-                                </div>
-                                <div className="co-verify-row">
-                                    <button type="button" className="co-verify-link" disabled={verifyBusy} onClick={() => startVerification(verifyFor)}>
-                                        SEND IT AGAIN
-                                    </button>
-                                    <button type="button" className="co-verify-link" onClick={() => { setVerifyFor(null); setMessage(''); }}>
-                                        CHANGE EMAIL
-                                    </button>
-                                </div>
-                            </div>
+                            <EmailCode
+                                title="CONFIRM YOUR EMAIL"
+                                code={verifyCode}
+                                setCode={setVerifyCode}
+                                busy={verifyBusy}
+                                onSubmit={submitCode}
+                                onAgain={() => startVerification(verifyFor)}
+                                onChangeEmail={() => { setVerifyFor(null); setMessage(''); }}
+                            />
                         ) : (
                         <form onSubmit={handleSignUp} className="profile-auth-form">
                             <div className="profile-auth-input-group">
@@ -557,6 +645,37 @@ const Profile = () => {
                     <div className="profile-auth-form-container">
                         <h1 className="profile-auth-title">LOGIN</h1>
                         {message && <p className="profile-auth-error">{message}</p>}
+                        {firstTime?.step === 'code' && (
+                            <EmailCode
+                                title="WE HAVE UPDATED OUR SIGN-IN"
+                                note={<>Enter the code we sent to {firstTime.email}, then choose a password. Your orders and details are all still here.</>}
+                                code={verifyCode}
+                                setCode={setVerifyCode}
+                                busy={verifyBusy}
+                                onSubmit={submitFirstCode}
+                                onAgain={() => sendFirstCode(firstTime.email)}
+                                onChangeEmail={() => { setFirstTime(null); setMessage(''); }}
+                            />
+                        )}
+                        {firstTime?.step === 'password' && (
+                            <form onSubmit={submitFirstPassword} className="profile-auth-form">
+                                {/* For the password manager, which saves the pair. */}
+                                <input type="email" name="username" autoComplete="username" value={firstTime.email} readOnly className="visually-hidden" tabIndex={-1} aria-hidden="true" />
+                                <p className="co-verify-note">Choose a password for {firstTime.email}, at least 8 characters.</p>
+                                <PasswordField
+                                    name="newPassword"
+                                    placeholder="NEW PASSWORD"
+                                    value={newPassword}
+                                    onChange={(e) => setNewPassword(e.target.value)}
+                                    autoComplete="new-password"
+                                    minLength={8}
+                                />
+                                <button type="submit" disabled={verifyBusy} className="profile-auth-submit-btn" style={{ marginTop: '16px' }}>
+                                    {verifyBusy ? 'SAVING...' : 'SAVE AND LOG IN'}
+                                </button>
+                            </form>
+                        )}
+                        {!firstTime && (
                         <form onSubmit={handleLogin} className="profile-auth-form">
                             <div className="profile-auth-input-group">
                                 <input
@@ -587,11 +706,12 @@ const Profile = () => {
                                 {loading ? 'LOGGING IN...' : 'LOGIN'}
                             </button>
                         </form>
+                        )}
 
                         <div className="profile-auth-switch">
                             <span className="profile-auth-switch-text">Don't have an account? </span>
                             <button
-                                onClick={() => { setView('signup'); setMessage(''); }}
+                                onClick={() => { setView('signup'); setFirstTime(null); setMessage(''); }}
                                 className="profile-auth-switch-link"
                             >
                                 Create one

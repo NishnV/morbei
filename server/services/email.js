@@ -1087,14 +1087,14 @@ export async function sendRestockRequest({ email, product }) {
  * context is how people get talked into reading one out to a stranger on the
  * phone, and the last line is there to be quoted back at them.
  */
-export async function sendVerificationCode(email, code, minutes) {
+export async function sendVerificationCode(email, code, minutes, { signIn = false } = {}) {
     await deliver({
         from: STORE_FROM,
         to: email,
-        subject: `${code} is your MORBEI verification code`,
+        subject: `${code} is your MORBEI ${signIn ? 'sign-in' : 'verification'} code`,
         html: shell({
-            title: 'Your verification code',
-            heading: 'VERIFY YOUR EMAIL',
+            title: signIn ? 'Your sign-in code' : 'Your verification code',
+            heading: signIn ? 'SIGN IN TO MORBEI' : 'VERIFY YOUR EMAIL',
             // Deliberately not the heading. A heading is white text on the
             // shell's dark ground, and in Gmail's Android dark mode that
             // ground came out white while the restore rules held the text
@@ -1118,10 +1118,11 @@ export async function sendVerificationCode(email, code, minutes) {
     </td></tr>
   </table></td></tr>
 ${messageBody([
+    signIn && 'You just tried to sign in. We have updated our website, so your account needs a new password. Enter this code on the sign-in page, then choose one.',
     `It expires in ${Number(minutes)} minutes.`,
     'If you did not ask for this, ignore it. Nobody from MORBEI will ever ask you for this code.',
 ])}`,
-            intro: 'ENTER THIS CODE TO CONFIRM YOUR EMAIL ADDRESS',
+            intro: signIn ? 'ENTER THIS CODE TO SIGN IN' : 'ENTER THIS CODE TO CONFIRM YOUR EMAIL ADDRESS',
         }),
     });
 }
@@ -1162,7 +1163,7 @@ ${messageBody([
  * Paragraphs as the welcome design sets them: centred, 10px uppercase
  * oblique on a 20px line with 1px tracking, in the design's grey, 28px
  * apart, with a 34px gap above the first. Every message-style email uses
- * this — welcome, password setup and reset, the verification code, the
+ * this — welcome, password reset, the verification code, the
  * newsletter — so they read as one family rather than five.
  *
  * The gap above is a spacer row as well as a margin: Outlook's Word engine
@@ -1179,39 +1180,6 @@ function messageBody(paras, align = 'center', top = 68) {
     ${top > 34 ? `<tr><td style="height:${top - 34}px;line-height:${top - 34}px;font-size:0;">&nbsp;</td></tr>` : ''}
     ${paras.filter(Boolean).map(para).join('\n    ')}
 </table></td></tr>`;
-}
-
-export async function sendPasswordSetup({ email, firstName, token, expiresInDays }) {
-    const name = String(firstName || '').trim();
-    // Built here for the same reason as the reset link below: SITE_URL is the
-    // one live origin, where CLIENT_URL can be a list of them.
-    const link = `${SITE_URL}/set-password?t=${encodeURIComponent(token)}`;
-
-    await deliver({
-        from: STORE_FROM,
-        to: email,
-        replyTo: STORE_EMAIL || undefined,
-        subject: 'Set a password for your MORBEI account',
-        html: shell({
-            title: 'Set a password for your MORBEI account',
-            heading: name ? `HELLO ${esc(name.toUpperCase())}` : 'SET YOUR PASSWORD',
-            intro: 'WE ARE MOVING OUR ACCOUNTS TO MORBEI.COM',
-            body: messageBody([
-                'Your MORBEI account is moving onto our own website. So that nothing is '
-        + 'interrupted when it does, please choose a password now using the link below.',
-                'It takes a moment, and you can carry on using your account exactly as before '
-        + 'afterwards. Your orders, addresses and wishlist are unaffected.',
-                '<strong class="c-w" style="color:#ffffff;">We will never ask you for your '
-        + 'existing password, a payment detail, or any personal information by email.</strong> '
-        + 'This message only ever asks you to choose a new password on our own site.',
-                `If you were not expecting this, you can ignore it — nothing changes until you `
-        + `use the link, and it stops working after ${Number(expiresInDays) || 14} days. `
-        + `Any doubt at all, write to us at ${esc(STORE_EMAIL || '')} instead of clicking.`,
-            ]),
-            cta: { label: 'SET YOUR PASSWORD', href: link },
-            footerNote: 'You are receiving this because you have a MORBEI account.',
-        }),
-    });
 }
 
 /**

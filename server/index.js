@@ -21,7 +21,6 @@ import { notifySlackError } from './services/slack.js';
 import { startReconciler } from './services/reconcile.js';
 import { welcomeOffer } from './services/discount.js';
 import discountsAdminRoutes from './routes/discounts-admin.js';
-import passwordsAdminRoutes from './routes/passwords-admin.js';
 import emailsAdminRoutes from './routes/emails-admin.js';
 import productsAdminRoutes from './routes/products-admin.js';
 import catalogueRoutes from './routes/catalogue.js';
@@ -258,7 +257,6 @@ app.use('/api/dashboard', rateLimit({
 }));
 app.use('/api/dashboard/newsletter', newsletterAdminRoutes);
 app.use('/api/dashboard/discounts', discountsAdminRoutes);
-app.use('/api/dashboard/passwords', passwordsAdminRoutes);
 app.use('/api/dashboard/emails', emailsAdminRoutes);
 app.use('/api/dashboard/products', productsAdminRoutes);
 app.use('/api/dashboard/site-photos', sitePhotosAdminRoutes);

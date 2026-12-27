@@ -5,29 +5,15 @@ import Seo from '../components/Seo';
 import './SetPassword.css';
 
 /**
- * Set a password from the link in the migration email.
- *
- * Reached only from that email, by customers who already have an account.
- * Shopify will not export its password hashes, so these are exactly the
- * people whose credential we can never capture by hashing at signup — they
- * have to choose one once, deliberately, and this is where.
+ * Choose a new password from the link in our own reset email.
  *
  * The token in the URL stands in for a session: the customer cannot sign in
  * yet, which is the whole problem being solved. It is checked before the
  * form is shown, so nobody types a password into a page that was going to
  * reject it, and the address it belongs to is displayed so that a link
  * forwarded to the wrong person is obvious to that person.
- *
- * Also the landing page for our own password-reset email, mounted at
- * /account/new-password with `reset`. The act is identical — prove you can
- * read the inbox, then choose a password — and one tested page is worth more
- * than two that drift. The only thing that differs is what to do about an
- * expired link: a customer who asked for a reset can simply ask again, while
- * one who was sent a migration link has nothing to ask from.
- *
- * @param {{reset?: boolean}} props
  */
-const SetPassword = ({ reset = false }) => {
+const SetPassword = () => {
     const [searchParams] = useSearchParams();
     const token = searchParams.get('t') || '';
 
@@ -85,9 +71,9 @@ const SetPassword = ({ reset = false }) => {
 
     return (
         <div className="sp-page">
-            <Seo title={reset ? 'RESET PASSWORD | MORBEI' : 'SET YOUR PASSWORD | MORBEI'} noindex />
+            <Seo title="RESET PASSWORD | MORBEI" noindex />
             <div className="sp-box">
-                <h1 className="sp-title">{reset ? 'CHOOSE A NEW PASSWORD' : 'SET YOUR PASSWORD'}</h1>
+                <h1 className="sp-title">CHOOSE A NEW PASSWORD</h1>
                 <div className="sp-rule" />
 
                 {state === 'checking' && <p className="sp-body">CHECKING YOUR LINK…</p>}
@@ -99,21 +85,10 @@ const SetPassword = ({ reset = false }) => {
                             single use, which is what stops an old email in an inbox from
                             remaining a way into your account.
                         </p>
-                        {reset ? (
-                            <>
-                                <p className="sp-body">
-                                    Ask for another from the sign-in page and we will send a fresh one.
-                                </p>
-                                <Link className="sp-link" to="/profile">BACK TO SIGN IN</Link>
-                            </>
-                        ) : (
-                            <>
-                                <p className="sp-body">
-                                    Write to us and we will send a fresh one.
-                                </p>
-                                <Link className="sp-link" to="/contact">CONTACT US</Link>
-                            </>
-                        )}
+                        <p className="sp-body">
+                            Ask for another from the sign-in page and we will send a fresh one.
+                        </p>
+                        <Link className="sp-link" to="/profile">BACK TO SIGN IN</Link>
                     </>
                 )}
 

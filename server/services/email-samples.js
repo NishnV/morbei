@@ -4,7 +4,7 @@ import { findProducts } from './catalogue.js';
 import {
     sendOrderConfirmation, sendShipmentNotice, sendDeliveryNotice, sendOrderCancellation,
     sendRefundFailureAlert, sendFulfillmentFailureAlert, sendContactNotification, sendRestockRequest,
-    sendVerificationCode, sendAccountWelcome, sendNewsletterWelcome, sendPasswordReset, sendPasswordSetup,
+    sendVerificationCode, sendAccountWelcome, sendNewsletterWelcome, sendPasswordReset,
     sendReturnUpdate,
 } from './email.js';
 
@@ -138,6 +138,7 @@ const SAMPLES = [
     { id: 'exchange-delivered', group: 'Exchanges', name: 'Replacement delivered', run: (s) => sendDeliveryNotice(replacement(s)) },
 
     { id: 'verification-code', group: 'Accounts', name: 'Verification code', run: () => sendVerificationCode(CUSTOMER.email, '000000', 10) },
+    { id: 'sign-in-code', group: 'Accounts', name: 'Sign-in code, to choose a password', run: () => sendVerificationCode(CUSTOMER.email, '000000', 10, { signIn: true }) },
     { id: 'welcome-account', group: 'Accounts', name: 'Welcome, new account', run: () => sendAccountWelcome({ email: CUSTOMER.email, firstName: 'Ananya' }) },
     {
         id: 'welcome-newsletter', group: 'Accounts', name: 'Welcome, newsletter sign-up',
@@ -146,10 +147,6 @@ const SAMPLES = [
     {
         id: 'password-reset', group: 'Accounts', name: 'Password reset',
         run: () => sendPasswordReset({ email: CUSTOMER.email, firstName: 'Ananya', token: 'sample', expiresInMinutes: 60 }),
-    },
-    {
-        id: 'password-setup', group: 'Accounts', name: 'Set a password',
-        run: () => sendPasswordSetup({ email: CUSTOMER.email, firstName: 'Ananya', token: 'sample', expiresInDays: 14 }),
     },
 
     { id: 'store-new-order', group: 'Sent to the store', name: 'New order', store: true, message: 1, run: (s) => confirmation(s) },

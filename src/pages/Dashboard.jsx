@@ -6,7 +6,6 @@ import AdminNewsletter from './AdminNewsletter';
 import AdminDiscounts from './AdminDiscounts';
 import AdminProducts from './AdminProducts';
 import AdminPhotos from './AdminPhotos';
-import AdminPasswords from './AdminPasswords';
 import AdminEmails from './AdminEmails';
 import { adminAPI } from '../lib/api';
 import './Dashboard.css';
@@ -29,7 +28,7 @@ const TOKEN_KEY = 'morbei_dashboard_token';
 
 // What is looked at every day, then what is only opened to do one job.
 const VIEWS = ['overview', 'orders', 'returns', 'products', 'photos', 'feedback', 'newsletter', 'discounts'];
-const TOOLS = ['emails', 'passwords'];
+const TOOLS = ['emails'];
 const RANGES = [[1, '24 HOURS'], [7, '7 DAYS'], [30, '30 DAYS'], [90, '90 DAYS']];
 
 const pct = (n) => `${(n || 0).toFixed(1)}%`;
@@ -266,7 +265,6 @@ const Dashboard = () => {
             {view === 'feedback' && <AdminFeedback token={token} />}
             {view === 'newsletter' && <AdminNewsletter token={token} />}
             {view === 'discounts' && <AdminDiscounts token={token} />}
-            {view === 'passwords' && <AdminPasswords token={token} />}
             {view === 'emails' && <AdminEmails token={token} />}
 
             {/* Scoped to the overview: the other views report their own. */}

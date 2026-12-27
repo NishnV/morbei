@@ -2,13 +2,7 @@ import crypto from 'crypto';
 import { get, run } from '../db/pg.js';
 
 /**
- * One-time links for the "set a password" email.
- *
- * Why a link and not the six-digit code used everywhere else: the code is
- * for someone who is already on the site and asked for something. This
- * starts from an email we sent unprompted, and making the customer fetch a
- * link and then fetch a second mail for a code is two round trips through an
- * inbox for one action. A link they click once is the honest shape of it.
+ * One-time links for "I forgot my password".
  *
  * The token is random, long, and stored only as a SHA-256 of itself. A
  * database copy is therefore not a set of working links into customer
@@ -22,8 +16,6 @@ import { get, run } from '../db/pg.js';
  * shared and breached.
  */
 
-const TTL_DAYS = 14;
-
 // A reset link is asked for by someone who is at the form now, so it does not
 // need to outlive the session that requested it. An hour covers a slow inbox
 // without leaving a key sitting in a mailbox for a fortnight.
@@ -36,27 +28,6 @@ function newToken() {
 }
 
 const hash = (token) => crypto.createHash('sha256').update(token).digest('hex');
-
-/**
- * Mint a link token for an address.
- *
- * Any unused token for that address is dropped first, so re-sending the
- * email invalidates the previous link rather than leaving several live at
- * once — if a customer asks for it twice, only the newest should work.
- *
- * @returns {Promise<string>} the raw token. It is never stored, so this is
- *          the only moment it exists; put it in the link and forget it.
- */
-export async function issueSetupToken(email) {
-    const token = newToken();
-    await run('DELETE FROM password_setup_tokens WHERE email = $1 AND used_at IS NULL', [email]);
-    await run(
-        `INSERT INTO password_setup_tokens (token_hash, email, expires_at, sent_at)
-         VALUES ($1, $2, now() + make_interval(days => $3::int), now())`,
-        [hash(token), email, TTL_DAYS]
-    );
-    return token;
-}
 
 /**
  * The address a token is good for, or null.
@@ -120,21 +91,13 @@ export async function releaseSetupToken(token) {
 /**
  * Mint a link token for a customer who asked to reset their password.
  *
- * Same table and same single-use rule as the setup link, because they are
- * the same act: prove you can read the inbox, then choose a password. What
- * differs is who started it. A setup link goes out unprompted, so it has to
- * survive a fortnight of being ignored; a reset was asked for seconds ago by
- * someone sitting in front of the form, and an hour is generous for that.
- * The shorter life matters because a reset link is the thing an attacker
- * with inbox access actually wants.
+ * An address has at most one live link at a time, so asking again retires
+ * the one before. Earlier unused tokens are marked used rather than deleted,
+ * which both invalidates them and keeps the send history that
+ * resetSendBudget reads.
  *
- * Sharing one table means an address has at most one live password link at a
- * time: asking for a reset retires a pending setup link and the other way
- * round. That is the property worth having — two live links into one account
- * is one more than anybody needs.
- *
- * Earlier unused tokens are marked used rather than deleted, which both
- * invalidates them and keeps the send history that resetSendBudget reads.
+ * @returns {Promise<string>} the raw token. It is never stored, so this is
+ *          the only moment it exists; put it in the link and forget it.
  */
 export async function issueResetToken(email) {
     const token = newToken();
@@ -178,7 +141,6 @@ export async function resetSendBudget(email) {
     };
 }
 
-export const SETUP_TOKEN_TTL_DAYS = TTL_DAYS;
 export const RESET_TOKEN_TTL_MINUTES = RESET_TTL_MINUTES;
 export const RESET_RESEND_SECONDS = 60;
 export const RESET_MAX_PER_WINDOW = 5;

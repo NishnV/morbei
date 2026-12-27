@@ -208,7 +208,9 @@ export const feedbackAPI = {
 export const authAPI = {
     // Sign in through our server rather than the browser's direct call to
     // Shopify. Throws with status 503 when the server has it switched off or
-    // cannot reach Shopify, which is the caller's signal to fall back.
+    // cannot reach Shopify, which is the caller's signal to fall back, and
+    // with 428 and `codeNeeded` when the account has no password with us: a
+    // code is in their inbox, and firstPassword below comes after it.
     login: (email, password) =>
         apiFetch('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
     // Ask for a reset link. Like login, a 503 means the server has this
@@ -217,10 +219,16 @@ export const authAPI = {
     // address has an account, so there is nothing here to read off.
     passwordResetRequest: (email) =>
         apiFetch('/auth/password-reset/request', { method: 'POST', body: JSON.stringify({ email }) }),
-    // Setting a password from an emailed link — the migration email's and the
-    // reset email's both land here. Both are callable signed out, which is
-    // the point: the customer cannot sign in yet, and the unguessable token
-    // in the link is what stands in for a session.
+    // The first password of an account that has none with us, once a code
+    // sent with purpose 'signin' has been entered. Does not sign anyone in.
+    firstPassword: (email, password) =>
+        apiFetch('/auth/login/password', {
+            method: 'POST',
+            body: JSON.stringify({ email, password, emailProof: emailProofFor(email) }),
+        }),
+    // Setting a password from the reset email's link. Callable signed out,
+    // which is the point: the customer cannot sign in yet, and the
+    // unguessable token in the link is what stands in for a session.
     passwordSetupCheck: (token) =>
         apiFetch('/auth/password-setup/check', { method: 'POST', body: JSON.stringify({ token }) }),
     passwordSetupComplete: (token, password) =>
@@ -239,8 +247,8 @@ export const authAPI = {
     // Throws with status 400 and a `suggestion` when the domain looks like a
     // typo of a common one, and 429 when a code was asked for too recently.
     //
-    // `purpose: 'signup'` always sends a code, even to an address that has
-    // proved itself before. Creating an account needs proof from whoever is
+    // `purpose` 'signup' or 'signin' always sends a code, even to an address that has
+    // proved itself before. Creating an account, or choosing its password, needs proof from whoever is
     // asking now, not from whoever verified the address once.
     sendCode: (email, purpose) =>
         apiFetch('/auth/email/code', { method: 'POST', body: JSON.stringify({ email, purpose }) }),
@@ -374,11 +382,6 @@ export const adminAPI = {
         create: (token, body) => adminFetch('/discounts', token, { method: 'POST', body: JSON.stringify(body) }),
         update: (token, id, body) => adminFetch(`/discounts/${id}`, token, { method: 'PATCH', body: JSON.stringify(body) }),
         remove: (token, id) => adminFetch(`/discounts/${id}`, token, { method: 'DELETE' }),
-    },
-    passwords: {
-        status: (token) => adminFetch('/passwords', token),
-        test: (token, to) => adminFetch('/passwords/test', token, { method: 'POST', body: JSON.stringify({ to }) }),
-        send: (token, expected) => adminFetch('/passwords/send', token, { method: 'POST', body: JSON.stringify({ expected }) }),
     },
     emails: {
         list: (token) => adminFetch('/emails', token),

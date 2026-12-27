@@ -122,11 +122,11 @@ export async function initDB() {
         -- — login is still Shopify's — so it accumulates quietly until the
         -- day it is needed, which is the only way to have it for most
         -- customers by then. NULL simply means we do not have one for that
-        -- person; they get a set-a-password email at cutover instead.
+        -- person; they choose one with an emailed code when they sign in.
         ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;
         ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash_set_at TIMESTAMPTZ;
 
-        -- One-time links for the set-a-password email.
+        -- One-time links for the password reset email.
         --
         -- The token is stored hashed, for the same reason the password is:
         -- a copy of this table should not be a set of working links into
