@@ -1,7 +1,8 @@
 import { Router } from 'express';
-import crypto from 'crypto';
 import { authenticate, optionalAuthenticate } from '../middleware/auth.js';
-import { createRazorpayOrder, verifyPaymentSignature, fetchPayment } from '../services/razorpay.js';
+import {
+    createRazorpayOrder, verifyPaymentSignature, fetchPayment, checkoutKeyId, webhookReady, webhookFrom,
+} from '../services/razorpay.js';
 import { getVariant, gidToNumeric } from '../services/shopify-admin.js';
 import { fulfillPaidOrder } from '../services/fulfillment.js';
 import { SHIPPING_COST_RUPEES, itemsPaiseOf } from '../services/order-money.js';
@@ -326,7 +327,7 @@ router.post('/create-order', authenticate, async (req, res) => {
             razorpayOrderId: razorpayOrder.id,
             amount: totalPaise,
             currency: 'INR',
-            keyId: process.env.RAZORPAY_KEY_ID,
+            keyId: checkoutKeyId(),
             // The payment window closes itself when the hold on the pieces ends.
             ...(inserted.ours ? { holdSeconds: HOLD_MINUTES * 60 } : {}),
             // Only ever true when the server agreed. The checkout must not
@@ -391,8 +392,7 @@ router.post('/verify', authenticate, async (req, res) => {
 // Configure in Razorpay Dashboard → Webhooks → event: payment.captured
 router.post('/webhook', async (req, res) => {
     try {
-        const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
-        if (!secret) {
+        if (!webhookReady()) {
             console.error('RAZORPAY_WEBHOOK_SECRET not set — webhook rejected');
             return res.status(500).json({ error: 'Webhook not configured' });
         }
@@ -400,14 +400,15 @@ router.post('/webhook', async (req, res) => {
         const signature = req.headers['x-razorpay-signature'];
         if (!signature || !req.rawBody) return res.status(400).json({ error: 'Missing signature' });
 
-        const expected = crypto.createHmac('sha256', secret).update(req.rawBody).digest('hex');
-        const sigBuf = Buffer.from(signature);
-        const expBuf = Buffer.from(expected);
-        if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+        const from = webhookFrom(req.rawBody, signature);
+        if (!from) {
+            // A secret that does not match the one in Razorpay looks like this and nothing else.
+            console.warn('Webhook refused: its signature matches neither account\'s secret');
             return res.status(400).json({ error: 'Invalid signature' });
         }
 
         const event = req.body;
+        console.log(`Webhook accepted from the ${from} account: ${event.event}`);
         if (event.event === 'payment.captured') {
             const payment = event.payload?.payment?.entity;
             const order = payment?.order_id

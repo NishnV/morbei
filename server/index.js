@@ -29,6 +29,7 @@ import { startCatalogueSync } from './services/catalogue.js';
 import sitePhotosRoutes from './routes/site-photos.js';
 import sitePhotosAdminRoutes from './routes/site-photos-admin.js';
 import { startOldPhotos } from './services/site-photos.js';
+import { paymentStatus } from './services/razorpay.js';
 import { startBackups, backupStatus } from './services/backup.js';
 import accountRoutes from './routes/account.js';
 import { forgetCopies } from './services/address-book.js';
@@ -297,8 +298,12 @@ app.get('/api/health/ready', async (_req, res) => {
     } catch {
       shopify = 'unreachable';
     }
-    const body = { status: shopify === 'ok' ? 'ok' : 'degraded', db: 'ok', shopify, auth: tokenStatus(), welcomeDiscount, stock: await ownStock() ? 'ours' : 'shopify', backup: await backupStatus() };
-    res.status(shopify === 'ok' ? 200 : 503).json(body);
+    // Keys Razorpay refuses mean nobody can pay. 'unreachable' is only reported:
+    // that may be one slow answer.
+    const money = await paymentStatus();
+    const ok = shopify === 'ok' && money.payments !== 'refused';
+    const body = { status: ok ? 'ok' : 'degraded', db: 'ok', shopify, ...money, auth: tokenStatus(), welcomeDiscount, stock: await ownStock() ? 'ours' : 'shopify', backup: await backupStatus() };
+    res.status(ok ? 200 : 503).json(body);
   } catch (err) {
     console.error('Readiness check failed:', err.message);
     res.status(503).json({ status: 'degraded', db: 'unreachable' });
