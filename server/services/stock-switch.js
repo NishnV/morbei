@@ -3,6 +3,7 @@ import { catalogueEnabled, copyFromShopify, forgetServed, KeptHere, syncSoon } f
 import { grantedScopes, latestOrderNumber, listOrdersTracking, readStock, setPrices, setStock } from './shopify-admin.js';
 import { forgetSeen, mirrorStatus, mirrorToShopify } from './shopify-mirror.js';
 import { notifySlackNotice } from './slack.js';
+import { shopifyOff } from './shopify-switch.js';
 import { lockForSwitch, ownStock } from './stock.js';
 
 /**
@@ -37,7 +38,7 @@ const NEEDED = {
 export async function switchStatus() {
     const own = await ownStock();
     const row = await get('SELECT changed_at FROM shop_mode');
-    return { own, since: own ? row.changed_at : null, mirror: own ? mirrorStatus() : null };
+    return { own, since: own ? row.changed_at : null, mirror: own ? mirrorStatus() : null, shopifyOff: shopifyOff() };
 }
 
 /** Something under way that was started under one system and must end under it. */
@@ -143,6 +144,7 @@ export const switchOn = () => answer(async () => {
 
 export const switchBack = () => answer(async () => {
     if (!await ownStock()) refuse('Shopify is already keeping the stock and orders.');
+    if (shopifyOff()) refuse('Shopify is switched off. Remove SHOPIFY_OFF in Railway and deploy first.');
     // Most of the writing, while the shop is still open.
     await mirrorToShopify();
 

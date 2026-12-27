@@ -5,6 +5,7 @@ import { productColours } from './shopify-storefront.js';
 import { storePhoto, makeSizes, isProductPhoto, uploadsConfigured } from './cloudinary.js';
 import { notifySlackError } from './slack.js';
 import { mirrorToShopify } from './shopify-mirror.js';
+import { shopifyOff } from './shopify-switch.js';
 import { changeStock, lockMode, ownStock, productKey, variantKey } from './stock.js';
 
 /**
@@ -191,6 +192,7 @@ export class KeptHere extends Error {
  * @param {number|null} resetId a product whose edits should be dropped first
  */
 export async function copyFromShopify(resetId = null) {
+    if (shopifyOff()) throw new KeptHere();
     const [{ products, collections }, colours] = await Promise.all([readCatalogue(), productColours()]);
     if (products.length === 0) throw new Error('Shopify returned no products');
 
@@ -399,13 +401,13 @@ async function runSync() {
 
 /** Something just changed the stock or a price: do not wait for the next turn. */
 export function syncSoon() {
-    if (!catalogueEnabled() || sync.soon) return;
+    if (!catalogueEnabled() || shopifyOff() || sync.soon) return;
     sync.soon = setTimeout(() => { sync.soon = null; runSync(); }, 2000);
     sync.soon.unref();
 }
 
 export function startCatalogueSync() {
-    if (!catalogueEnabled()) return;
+    if (!catalogueEnabled() || shopifyOff()) return;
     syncSoon();
     setInterval(runSync, SYNC_EVERY_MS).unref();
 }

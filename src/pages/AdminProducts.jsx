@@ -351,7 +351,9 @@ const StockSwitch = ({ token, stock, serving, busy, act, reload, done }) => {
     return (
         <>
             <h2 className="dash-subtitle">STOCK AND ORDERS</h2>
-            {stock.own ? (
+            {stock.shopifyOff ? (
+                <p className="dash-note">KEPT HERE since {when(stock.since)}. Shopify is switched off.</p>
+            ) : stock.own ? (
                 <>
                     <p className="dash-note prod-warning">KEPT HERE since {when(stock.since)}. Our numbers are also sent to Shopify every few minutes, so that going back is safe.</p>
                     {stock.mirror?.error && <p className="dash-error">SHOPIFY DID NOT TAKE THE LAST UPDATE: {stock.mirror.error}. THE SHOP IS NOT AFFECTED.</p>}

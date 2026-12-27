@@ -2,10 +2,13 @@ import crypto from 'node:crypto';
 import { SHOPIFY_API_VERSION, warnOnVersionMismatch } from './shopify-version.js';
 import { adminToken, forgetAdminToken, canMintTokens } from './shopify-token.js';
 import { notifySlackError } from './slack.js';
+import { refuseShopify } from './shopify-switch.js';
 
 const SHOPIFY_DOMAIN = process.env.SHOPIFY_STORE_DOMAIN;
 
 async function adminFetch(endpoint, options = {}, isRetry = false) {
+    // Without the search part: it can hold a customer's address.
+    refuseShopify(`${options.method || 'GET'} ${endpoint.split('?')[0].replace(/\d+/g, 'N')}`);
     const url = `https://${SHOPIFY_DOMAIN}/admin/api/${SHOPIFY_API_VERSION}/${endpoint}`;
     const res = await fetch(url, {
         ...options,
@@ -737,6 +740,7 @@ function sellable(variant) {
  * most failures as 200 with an `errors` array, so those throw too.
  */
 async function adminGraphql(query, variables = {}, isRetry = false) {
+    refuseShopify(query.match(/\{\s*(\w+)/)?.[1] || 'a query');
     const url = `https://${SHOPIFY_DOMAIN}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`;
     const res = await fetch(url, {
         method: 'POST',

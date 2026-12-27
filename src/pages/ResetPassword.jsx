@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useCustomer } from '../hooks/useCustomer';
 import SiteImage from '../components/SiteImage';
 import PasswordField from '../components/PasswordField';
+import { shopifyOff } from '../lib/shopify';
 import './Profile.css';
 
 const SHOP_DOMAIN = import.meta.env.VITE_SHOPIFY_STORE_DOMAIN;
@@ -70,7 +71,7 @@ const ResetPassword = () => {
             </div>
 
             <div className="profile-auth-form-panel">
-                {!resetUrl ? (
+                {!resetUrl || shopifyOff() ? (
                     <div className="profile-auth-form-container">
                         <h1 className="profile-auth-title">LINK EXPIRED</h1>
                         <p className="profile-auth-note">

@@ -13,6 +13,25 @@ const storefrontToken = import.meta.env.VITE_SHOPIFY_STOREFRONT_TOKEN;
 // rather than failing, so a stale pin drifts silently — this was '2024-01'.
 const apiVersion = import.meta.env.VITE_SHOPIFY_API_VERSION || '2026-04';
 
+/**
+ * Whether Shopify is switched off (SHOPIFY_OFF on the server). The server says
+ * so with every catalogue, and it is remembered, so that a visit that begins
+ * while our server is slow does not turn to a Shopify that may be gone.
+ */
+const OFF_KEY = 'morbei_shopify_off';
+let off = !domain;
+try { off ||= localStorage.getItem(OFF_KEY) === '1'; } catch { /* storage blocked: heard again in a moment */ }
+
+export const shopifyOff = () => off;
+
+export function setShopifyOff(value) {
+  off = value || !domain;
+  try {
+    if (value) localStorage.setItem(OFF_KEY, '1');
+    else localStorage.removeItem(OFF_KEY);
+  } catch { /* as above */ }
+}
+
 const endpoint = `https://${domain}/api/${apiVersion}/graphql.json`;
 
 /**
@@ -25,6 +44,8 @@ const endpoint = `https://${domain}/api/${apiVersion}/graphql.json`;
  * @throws {Error} If the network request fails or Shopify returns GraphQL errors
  */
 export async function shopifyFetch({ query, variables = {} }) {
+  // Worded for the customer: on the sign-in page this is what they read.
+  if (off) throw new Error('We could not reach our server just now. Please try again in a moment.');
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: {

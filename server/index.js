@@ -35,6 +35,7 @@ import accountRoutes from './routes/account.js';
 import { forgetCopies } from './services/address-book.js';
 import { signInStatus } from './services/account-mode.js';
 import { adminToken, tokenStatus } from './services/shopify-token.js';
+import { decideShopify, shopifyNeededFor, shopifyOff, wantedOff } from './services/shopify-switch.js';
 import { ownStock } from './services/stock.js';
 import { SHOPIFY_API_VERSION } from './services/shopify-version.js';
 import { verifyMail, mailTarget } from './services/mailer.js';
@@ -49,10 +50,10 @@ const REQUIRED_ENV = [
   'JWT_SECRET',
   'RAZORPAY_KEY_ID',
   'RAZORPAY_KEY_SECRET',
-  'SHOPIFY_STORE_DOMAIN',
-  'SHOPIFY_STOREFRONT_TOKEN',
 ];
+const SHOPIFY_ENV = ['SHOPIFY_STORE_DOMAIN', 'SHOPIFY_STOREFRONT_TOKEN'];
 const missing = REQUIRED_ENV.filter((k) => !process.env[k]);
+const missingShopify = SHOPIFY_ENV.filter((k) => !process.env[k]);
 
 // Admin access comes either from client credentials, which the server
 // exchanges for a fresh token whenever it needs one, or from a token pasted
@@ -60,13 +61,16 @@ const missing = REQUIRED_ENV.filter((k) => !process.env[k]);
 // app and has taken checkout down once already, so it is accepted but
 // complained about rather than listed as the requirement.
 if (!(process.env.SHOPIFY_CLIENT_ID && process.env.SHOPIFY_CLIENT_SECRET)) {
-  if (!process.env.SHOPIFY_ADMIN_TOKEN) missing.push('SHOPIFY_CLIENT_ID + SHOPIFY_CLIENT_SECRET (or SHOPIFY_ADMIN_TOKEN)');
-  else console.warn(
+  if (!process.env.SHOPIFY_ADMIN_TOKEN) missingShopify.push('SHOPIFY_CLIENT_ID + SHOPIFY_CLIENT_SECRET (or SHOPIFY_ADMIN_TOKEN)');
+  else if (!wantedOff) console.warn(
     'Using SHOPIFY_ADMIN_TOKEN. This app issues tokens that expire every 24 hours, so this '
     + 'will stop working within a day and take checkout with it. Set SHOPIFY_CLIENT_ID and '
     + 'SHOPIFY_CLIENT_SECRET instead and the server will keep its own token current.'
   );
 }
+// With SHOPIFY_OFF, whether these are needed is known once the database has been
+// read: see below, before the server starts listening.
+if (!wantedOff) missing.push(...missingShopify);
 if (missing.length > 0) {
   console.error(`Missing required environment variables: ${missing.join(', ')}`);
   process.exit(1);
@@ -299,8 +303,8 @@ app.get('/api/health/ready', async (_req, res) => {
     // cart against the Admin API — and its credential expires daily on this
     // app. A readiness check that says 'ok' while that is dead is the check
     // that let a day-long checkout outage go unnoticed.
-    let shopify = 'ok';
-    try {
+    let shopify = shopifyOff() ? 'off' : 'ok';
+    if (!shopifyOff()) try {
       const r = await fetch(
         `https://${process.env.SHOPIFY_STORE_DOMAIN}/admin/api/${SHOPIFY_API_VERSION}/shop.json?fields=id`,
         { headers: { 'X-Shopify-Access-Token': await adminToken() } }
@@ -312,8 +316,10 @@ app.get('/api/health/ready', async (_req, res) => {
     // Keys Razorpay refuses mean nobody can pay. 'unreachable' is only reported:
     // that may be one slow answer.
     const money = await paymentStatus();
-    const ok = shopify === 'ok' && money.payments !== 'refused';
+    const ok = ['ok', 'off'].includes(shopify) && money.payments !== 'refused';
     const body = { status: ok ? 'ok' : 'degraded', db: 'ok', shopify, ...money, auth: tokenStatus(), welcomeDiscount, stock: await ownStock() ? 'ours' : 'shopify', signIn: signInStatus(), backup: await backupStatus() };
+    // SHOPIFY_OFF is set but was not followed, and this is why.
+    if (shopifyNeededFor().length) body.shopifyNeededFor = shopifyNeededFor();
     res.status(ok ? 200 : 503).json(body);
   } catch (err) {
     console.error('Readiness check failed:', err.message);
@@ -334,7 +340,12 @@ app.use((err, _req, res, _next) => {
 // Ensure tables exist before accepting traffic
 initDB()
   .then(forgetCopies)
+  .then(decideShopify)
   .then(() => {
+    if (!shopifyOff() && missingShopify.length) {
+      console.error(`Missing required environment variables: ${missingShopify.join(', ')}. Shopify is still needed for: ${shopifyNeededFor().join(', ')}`);
+      process.exit(1);
+    }
     const server = app.listen(PORT, () => console.log(`MORBEI server running on port ${PORT}`));
 
     // Prove the mail path before a customer needs it. Non-blocking: a store

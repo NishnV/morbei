@@ -61,6 +61,14 @@ Our JWT is `morbei_token` in localStorage, attached by `apiFetch`. "Signed in wi
 
 Customers are never emailed about passwords unless they have just tried to sign in or asked for a reset.
 
+### Running without Shopify
+
+`SHOPIFY_OFF=true` on Railway runs the shop as if Shopify had been cancelled ([server/services/shopify-switch.js](server/services/shopify-switch.js)). It is followed only if everything Shopify kept is kept here by the time the server starts; otherwise the shop carries on with Shopify and `/api/health/ready` lists what is missing in `shopifyNeededFor`. When it is followed, `shopify` there says `off`. Unsetting it goes back.
+
+- Every request to Shopify goes through `refuseShopify`, which stops it and tells Slack the first time. A new call to Shopify must start with it too.
+- The browser learns it from `/api/catalogue` and remembers it (`shopifyOff` in [src/lib/shopify.js](src/lib/shopify.js)). It then waits for our server instead of falling back.
+- The `SHOPIFY_` variables are not needed while it is followed.
+
 ### The money path (handle with care)
 
 Flow in [server/routes/payment.js](server/routes/payment.js):

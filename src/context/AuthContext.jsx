@@ -15,7 +15,7 @@
  */
 
 import React, { createContext, useState, useEffect, useCallback, useRef } from 'react';
-import { shopifyFetch } from '../lib/shopify';
+import { shopifyFetch, shopifyOff } from '../lib/shopify';
 import {
   authAPI, accountAPI, setToken as setBackendToken, clearToken as clearBackendToken,
   backendSession, hasOwnSession, SIGNED_OUT_EVENT,
@@ -334,6 +334,9 @@ export function AuthProvider({ children }) {
     }
 
     async function initAuth() {
+      // Nobody is left to answer for a Shopify session. Our own, if there is
+      // one beside it, is enough; if not, they sign in again.
+      if (shopifyOff()) dropShopifySession();
       const token = localStorage.getItem(TOKEN_KEY);
       if (!token && hasOwnSession()) {
         await readOwnCustomer();
@@ -365,8 +368,8 @@ export function AuthProvider({ children }) {
           const renewData = await shopifyFetch({
             query: CUSTOMER_ACCESS_TOKEN_RENEW_MUTATION,
             variables: { customerAccessToken: token },
-          });
-          renewed = renewData.customerAccessTokenRenew?.customerAccessToken;
+          }).catch(() => null); // what they have still works, and may be about to change to ours
+          renewed = renewData?.customerAccessTokenRenew?.customerAccessToken;
         }
 
         if (renewed) {
@@ -392,7 +395,7 @@ export function AuthProvider({ children }) {
 
     initAuth();
     return () => { gone = true; };
-  }, [clearAuth, fetchCustomer, isTokenExpired, needsRenewal, saveToken]);
+  }, [clearAuth, dropShopifySession, fetchCustomer, isTokenExpired, needsRenewal, saveToken]);
 
   /**
    * Create a new customer account.

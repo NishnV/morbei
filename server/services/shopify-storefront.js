@@ -1,4 +1,5 @@
 import { SHOPIFY_API_VERSION } from './shopify-version.js';
+import { refuseShopify } from './shopify-switch.js';
 
 const SHOPIFY_DOMAIN = process.env.SHOPIFY_STORE_DOMAIN;
 const STOREFRONT_TOKEN = process.env.SHOPIFY_STOREFRONT_TOKEN;
@@ -31,6 +32,7 @@ const CUSTOMER_QUERY = `
  * @returns {Promise<{token: {accessToken, expiresAt}|null, errors: Array}>}
  */
 export async function createCustomerAccessToken(email, password) {
+    refuseShopify('createCustomerAccessToken');
     const url = `https://${SHOPIFY_DOMAIN}/api/${SHOPIFY_API_VERSION}/graphql.json`;
     const res = await fetch(url, {
         method: 'POST',
@@ -72,6 +74,7 @@ export async function createCustomerAccessToken(email, password) {
  * Returns the customer object, or null if the token is invalid/expired.
  */
 export async function getCustomerByToken(customerAccessToken) {
+    refuseShopify('getCustomerByToken');
     const url = `https://${SHOPIFY_DOMAIN}/api/${SHOPIFY_API_VERSION}/graphql.json`;
     const res = await fetch(url, {
         method: 'POST',
@@ -101,6 +104,7 @@ export async function getCustomerByToken(customerAccessToken) {
  * the token is no longer good.
  */
 export async function getCustomerAddresses(customerAccessToken) {
+    refuseShopify('getCustomerAddresses');
     const res = await fetch(`https://${SHOPIFY_DOMAIN}/api/${SHOPIFY_API_VERSION}/graphql.json`, {
         method: 'POST',
         headers: {
@@ -153,6 +157,7 @@ export async function getCustomerAddresses(customerAccessToken) {
  * it is now something a caller cannot step around.
  */
 export async function createCustomerViaStorefront({ email, password, firstName, lastName, phone, acceptsMarketing }) {
+    refuseShopify('createCustomerViaStorefront');
     const res = await fetch(`https://${SHOPIFY_DOMAIN}/api/${SHOPIFY_API_VERSION}/graphql.json`, {
         method: 'POST',
         headers: {
@@ -196,6 +201,7 @@ export async function createCustomerViaStorefront({ email, password, firstName, 
  * way, so the access is known to be there.
  */
 export async function productColours() {
+    refuseShopify('productColours');
     const res = await fetch(`https://${SHOPIFY_DOMAIN}/api/${SHOPIFY_API_VERSION}/graphql.json`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Shopify-Storefront-Access-Token': STOREFRONT_TOKEN },
@@ -216,6 +222,7 @@ export async function productColours() {
 
 /** The photos in Shopify's `site_image` entries. One with no photo attached is a half-finished entry. */
 export async function listSiteImages() {
+    refuseShopify('listSiteImages');
     const res = await fetch(`https://${SHOPIFY_DOMAIN}/api/${SHOPIFY_API_VERSION}/graphql.json`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Shopify-Storefront-Access-Token': STOREFRONT_TOKEN },

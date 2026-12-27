@@ -9,9 +9,12 @@
  * SHIPPED DARK. The server refuses to send it until SERVER_CATALOGUE is on.
  * Then, and whenever it cannot be reached or its copy is out of date, every
  * query goes to Shopify exactly as before.
+ *
+ * Once Shopify is switched off there is nobody else to ask, so a slow or
+ * failed answer is waited for and asked for again instead (see `insist`).
  */
 
-import { shopifyFetch } from './shopify';
+import { shopifyFetch, shopifyOff, setShopifyOff } from './shopify';
 import { API_BASE } from './api';
 import { PRODUCTS_QUERY, PRODUCT_BY_HANDLE_QUERY, PRODUCT_RECOMMENDATIONS_QUERY } from '../graphql/products';
 import { COLLECTION_PRODUCTS_QUERY } from '../graphql/collections';
@@ -53,7 +56,8 @@ function load() {
     if (loading) return loading;
     loading = (async () => {
         try {
-            const res = await fetch(`${API_BASE}/catalogue`, { signal: AbortSignal.timeout(8000) });
+            const res = await fetch(`${API_BASE}/catalogue`, { signal: AbortSignal.timeout(shopifyOff() ? 15000 : 8000) });
+            if (!res.ok && shopifyOff()) return null;
             if (!res.ok) {
                 // An answer, and the answer is no: the switch is off, or the
                 // server does not trust its own copy.
@@ -62,7 +66,8 @@ function load() {
                 remember(true);
                 return null;
             }
-            const { products, collections } = await res.json();
+            const { products, collections, shopifyOff: off } = await res.json();
+            setShopifyOff(Boolean(off));
             copy = {
                 at: Date.now(),
                 products,
@@ -88,15 +93,32 @@ function load() {
 
 const within = (promise, ms) => Promise.race([promise, new Promise((done) => { setTimeout(() => done(null), ms); })]);
 
+/** With no Shopify to turn to: ask until there is an answer, or give up aloud. */
+async function insist() {
+    for (const wait of [0, 1000, 3000]) {
+        if (wait) await new Promise((done) => { setTimeout(done, wait); });
+        const got = await load();
+        if (got) return got;
+    }
+    if (copy) return copy; // checkout has the last word on prices and stock
+    throw new Error('The shop could not be reached. Please check your connection and try again.');
+}
+
 /** The catalogue, or null when Shopify should be asked. */
 async function current() {
     const age = copy ? Date.now() - copy.at : Infinity;
     if (age < FRESH_MS) return copy;
+    if (shopifyOff()) {
+        if (age >= USABLE_MS) return insist();
+        load();
+        return copy;
+    }
     if (Date.now() - refusedAt < ASK_AGAIN_MS) return age < USABLE_MS ? copy : null;
     const next = load();
     if (age < USABLE_MS) return copy;
     if (refusedLastTime()) return null;
-    return within(next, PATIENCE_MS);
+    const got = await within(next, PATIENCE_MS);
+    return got || !shopifyOff() ? got : insist(); // it may have just said so
 }
 
 /** Ask as early as possible, before the first page has even been drawn. */
@@ -412,7 +434,8 @@ async function bagFetch(cat, { query, variables }) {
     }
 
     const [name, change] = changes.get(query) || ['cart'];
-    if (!isOurs(variables.cartId)) {
+    // A bag kept in Shopify, which is switched off, is as good as expired.
+    if (!isOurs(variables.cartId) && !shopifyOff()) {
         const data = await shopifyFetch({ query, variables });
         if (!cat) return data;
         if (!change) return { cart: takeOver(cat, data.cart, variables.cartId) };
@@ -445,6 +468,18 @@ export async function shopFetch({ query, variables = {} }) {
     const answer = answers.get(query);
     if (!answer && !BAG_QUERIES.has(query)) return shopifyFetch({ query, variables });
     const cat = await current();
-    if (!answer) return bagFetch(cat, { query, variables });
-    return cat ? answer(cat, variables) : shopifyFetch({ query, variables });
+    const reply = (from) => {
+        if (!answer) return bagFetch(from, { query, variables });
+        return from ? answer(from, variables) : shopifyFetch({ query, variables });
+    };
+    try {
+        return await reply(cat);
+    } catch (err) {
+        // Shopify failed too. Ours may only have been slow, or may have said
+        // meanwhile that Shopify is switched off. A change to a bag Shopify
+        // still keeps is not sent twice: it may have arrived the first time.
+        const late = cat ? null : await load();
+        if (!late || !(answer || shopifyOff())) throw err;
+        return reply(late);
+    }
 }

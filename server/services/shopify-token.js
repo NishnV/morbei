@@ -1,4 +1,5 @@
 import { notifySlackError } from './slack.js';
+import { refuseShopify, shopifyOff } from './shopify-switch.js';
 
 /**
  * A Shopify Admin token that renews itself.
@@ -79,6 +80,7 @@ async function mint() {
  * pasted token may still have hours left on it, and using it beats failing.
  */
 export async function adminToken() {
+    refuseShopify('a token');
     if (!canMintTokens) {
         if (!STATIC_TOKEN) throw new Error('No Shopify Admin credentials configured');
         return STATIC_TOKEN;
@@ -110,6 +112,7 @@ export function forgetAdminToken() {
 
 /** For the readiness endpoint: how the server is authenticating, and for how long. */
 export function tokenStatus() {
+    if (shopifyOff()) return 'not needed';
     if (!canMintTokens) return STATIC_TOKEN ? 'static' : 'missing';
     if (!cached) return 'minting';
     const hours = Math.max(0, Math.round((cached.expiresAt - Date.now()) / 3600000));
