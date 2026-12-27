@@ -7,6 +7,7 @@ import { listMarketingConsent } from './shopify-admin.js';
 import { findProductsByIds } from './catalogue.js';
 import { isNewsletterPhoto } from './cloudinary.js';
 import { unsubscribeUrl, oneClickUrl } from './unsubscribe.js';
+import { shopifyHasAccounts } from './account-mode.js';
 import { notifySlackError, notifySlackNotice } from './slack.js';
 
 /**
@@ -277,25 +278,39 @@ function messageFor(template, email, apiBase) {
     };
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// What newsletter.source says when the yes did not come from a sign-up form.
+const NOT_THE_FORM = ['account', 'shopify'];
+
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
  * Who a newsletter goes to.
  *
- * Two sources of consent: the footer form (our newsletter table) and the
- * marketing box at signup (Shopify only). Shopify's answer wins where it has
- * one, since our own unsubscribe link and the footer form both write to it —
- * except that a withdrawal recorded here after Shopify's last change wins
- * over Shopify, because the sync to Shopify is best-effort and a "no" must
- * never be lost to a failed API call.
- *
- * Shopify unreachable is an error, not "use our table alone": the table
- * would include people who unsubscribed through Shopify.
+ * While Shopify still has customers' accounts it is asked as well, and not
+ * reaching it is an error rather than "use our table alone": the table would
+ * include people who unsubscribed through Shopify. After that the table is
+ * all there is, so what Shopify knew must have been copied into it.
  */
 export async function resolveAudience() {
-    const local = await all('SELECT email, unsubscribed_at FROM newsletter');
-    const shopify = await listMarketingConsent();
+    const local = await all('SELECT email, source, unsubscribed_at FROM newsletter');
+    if (shopifyHasAccounts()) return audienceFrom(local, await listMarketingConsent());
+    if (!await get('SELECT 1 FROM customer_copies LIMIT 1')) {
+        throw new Error('the customers were never copied from Shopify, so who unsubscribed there is not known');
+    }
+    return audienceFrom(local, []);
+}
 
+/**
+ * The rule, given both lists.
+ *
+ * Two sources of consent: the footer form (our newsletter table) and the
+ * marketing box at signup (Shopify, until it stops having accounts).
+ * Shopify's answer wins where it has one, since our own unsubscribe link and
+ * the footer form both write to it — except that a withdrawal recorded here
+ * after Shopify's last change wins over Shopify, because the sync to Shopify
+ * is best-effort and a "no" must never be lost to a failed API call.
+ */
+export function audienceFrom(local, shopify) {
     const byEmail = new Map();
     for (const r of local) {
         const email = String(r.email || '').trim().toLowerCase();
@@ -325,8 +340,8 @@ export async function resolveAudience() {
         }
         if (!ok) { if (l || s?.state === 'UNSUBSCRIBED') unsubscribed++; continue; }
         emails.push(email);
-        const fromFooter = Boolean(l) && !localOptOut;
-        const fromAccount = s?.state === 'SUBSCRIBED';
+        const fromFooter = Boolean(l) && !localOptOut && !NOT_THE_FORM.includes(l.source);
+        const fromAccount = s?.state === 'SUBSCRIBED' || !fromFooter;
         if (fromFooter && fromAccount) counts.both++;
         else if (fromFooter) counts.footer++;
         else counts.account++;

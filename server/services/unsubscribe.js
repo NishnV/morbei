@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { run } from '../db/pg.js';
 import { setMarketingConsentRevoked } from './shopify-admin.js';
 import { notifySlackError } from './slack.js';
+import { shopifyHasAccounts } from './account-mode.js';
 
 /**
  * Unsubscribe links, shared by the welcome email and every newsletter.
@@ -65,6 +66,7 @@ export async function recordUnsubscribe(email) {
     );
     // Shopify holds marketing consent for its own tools, so reflect it there
     // too — best-effort, the local record is already written.
+    if (!shopifyHasAccounts()) return;
     setMarketingConsentRevoked(email).catch((err) => {
         console.error('Shopify unsubscribe sync failed:', err.message);
         notifySlackError('newsletter unsubscribe → Shopify sync failed', err).catch(() => {});

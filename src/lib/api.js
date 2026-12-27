@@ -396,6 +396,10 @@ export const adminAPI = {
         signPhoto: (token) => adminFetch('/products/photo-signature', token, { method: 'POST' }),
     },
     // The homepage and About photos.
+    customers: {
+        status: (token) => adminFetch('/customers', token),
+        copy: (token) => adminFetch('/customers/copy', token, { method: 'POST' }),
+    },
     sitePhotos: {
         list: (token) => adminFetch('/site-photos', token),
         copy: (token) => adminFetch('/site-photos/copy', token, { method: 'POST' }),

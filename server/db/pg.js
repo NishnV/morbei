@@ -661,6 +661,14 @@ export async function initDB() {
         );
         CREATE INDEX IF NOT EXISTS idx_backup_runs_good ON backup_runs (started_at DESC) WHERE ok;
 
+        -- One line per copy of the customers made from Shopify, with what it
+        -- found; see services/customer-copy.js.
+        CREATE TABLE IF NOT EXISTS customer_copies (
+            id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            finished_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            result JSONB NOT NULL
+        );
+
         -- Stock and orders kept here instead of in Shopify; see
         -- services/stock.js. No row, or own_stock false, means Shopify.
         -- last_order_number is set the first time it is switched on, and

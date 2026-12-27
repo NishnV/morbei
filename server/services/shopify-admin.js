@@ -753,6 +753,7 @@ async function adminGraphql(query, variables = {}, isRetry = false) {
     if (!res.ok || body?.errors) {
         const err = new Error(`Shopify Admin GraphQL error ${res.status}: ${JSON.stringify(body?.errors || body).slice(0, 300)}`);
         err.status = res.status;
+        err.codes = [].concat(body?.errors || []).map((e) => e?.extensions?.code).filter(Boolean);
         throw err;
     }
     return body.data;
@@ -846,6 +847,75 @@ export async function listMarketingConsent() {
         after = info.endCursor;
     }
     throw new Error('Shopify customer list did not end after 200 pages');
+}
+
+/** Shopify allows so much reading a second. Told to slow down, wait and ask again. */
+async function patiently(query, variables) {
+    for (let tries = 0; ; tries++) {
+        try {
+            return await adminGraphql(query, variables);
+        } catch (err) {
+            if (!err.codes?.includes('THROTTLED') || tries === 9) throw err;
+            await new Promise((done) => { setTimeout(done, 2000); });
+        }
+    }
+}
+
+/**
+ * Every customer with their saved addresses and newsletter answer, for
+ * copying into our own database (services/customer-copy.js).
+ *
+ * hasAccount is false for people who only ordered as a guest or joined the
+ * newsletter: Shopify keeps a customer for them too, with nothing to sign
+ * in to.
+ */
+export async function readCustomers() {
+    const FIELDS = 'id firstName lastName address1 address2 city province zip country phone';
+    // An address id ends in a token that is different every time it is
+    // written; only the part before it can be compared.
+    const bareId = (id) => String(id || '').split('?')[0];
+    const out = [];
+    let after = null;
+    do {
+        const { customers: page } = await patiently(
+            `query($after: String) { customers(first: 20, after: $after) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                    id firstName lastName state createdAt
+                    defaultPhoneNumber { phoneNumber }
+                    defaultEmailAddress { emailAddress marketingState marketingUpdatedAt }
+                    defaultAddress { id }
+                    addressesV2(first: 20) { pageInfo { hasNextPage endCursor } nodes { ${FIELDS} } }
+                }
+            } }`, { after }
+        );
+        for (const c of page.nodes) {
+            const addresses = [...c.addressesV2.nodes];
+            let more = c.addressesV2.pageInfo;
+            while (more.hasNextPage) {
+                const { customer } = await patiently(
+                    `query($id: ID!, $after: String) { customer(id: $id) {
+                        addressesV2(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${FIELDS} } }
+                    } }`, { id: c.id, after: more.endCursor }
+                );
+                addresses.push(...customer.addressesV2.nodes);
+                more = customer.addressesV2.pageInfo;
+            }
+            const e = c.defaultEmailAddress;
+            out.push({
+                email: (e?.emailAddress || '').trim().toLowerCase(),
+                firstName: c.firstName || '', lastName: c.lastName || '',
+                phone: c.defaultPhoneNumber?.phoneNumber || '',
+                createdAt: c.createdAt,
+                hasAccount: c.state === 'ENABLED',
+                addresses: addresses.map((a) => ({ ...a, id: bareId(a.id) })),
+                defaultId: bareId(c.defaultAddress?.id) || null,
+                consent: { state: e?.marketingState || 'NOT_SUBSCRIBED', updatedAt: e?.marketingUpdatedAt || null },
+            });
+        }
+        after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+    } while (after);
+    return out;
 }
 
 /**

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { run } from '../db/pg.js';
 import { sendContactNotification, sendRestockRequest, sendNewsletterWelcome } from '../services/email.js';
 import { subscribeToMarketing } from '../services/shopify-admin.js';
+import { shopifyHasAccounts } from '../services/account-mode.js';
 import { unsubscribeUrl, validUnsubscribe, recordUnsubscribe } from '../services/unsubscribe.js';
 import { notifySlackError, notifySlackContact } from '../services/slack.js';
 
@@ -62,8 +63,8 @@ router.post('/newsletter', async (req, res) => {
         }
         const source = String(req.body?.source || 'footer').slice(0, 40);
 
-        // Local table is the durable consent log; Shopify is the marketing
-        // system of record. Re-subscribing clears a previous opt-out.
+        // Local table is the durable consent log; Shopify is told as well
+        // for as long as it has customers' accounts. Re-subscribing clears a previous opt-out.
         const inserted = await run(
             `INSERT INTO newsletter (email, source, consent_ip) VALUES ($1, $2, $3)
              ON CONFLICT (email) DO UPDATE SET unsubscribed_at = NULL,
@@ -76,7 +77,7 @@ router.post('/newsletter', async (req, res) => {
 
         // Both best-effort: a subscriber must never see an error because a
         // downstream marketing system was slow or unreachable.
-        subscribeToMarketing(email).catch(err => {
+        if (shopifyHasAccounts()) subscribeToMarketing(email).catch(err => {
             console.error('Shopify marketing sync failed:', err.message);
             notifySlackError('newsletter → Shopify sync failed', err).catch(() => {});
         });

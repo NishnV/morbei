@@ -195,7 +195,7 @@ router.get('/audience', async (req, res) => {
         res.json({ total: a.total, footer: a.footer, account: a.account, both: a.both, unsubscribed: a.unsubscribed });
     } catch (err) {
         console.error('newsletter audience failed:', err.message);
-        res.status(502).json({ error: 'Could not read the subscriber list from Shopify.' });
+        res.status(502).json({ error: 'Could not read the subscriber list.' });
     }
 });
 

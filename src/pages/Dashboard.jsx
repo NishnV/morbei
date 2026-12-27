@@ -6,6 +6,7 @@ import AdminNewsletter from './AdminNewsletter';
 import AdminDiscounts from './AdminDiscounts';
 import AdminProducts from './AdminProducts';
 import AdminPhotos from './AdminPhotos';
+import AdminCustomers from './AdminCustomers';
 import AdminEmails from './AdminEmails';
 import { adminAPI } from '../lib/api';
 import './Dashboard.css';
@@ -27,7 +28,7 @@ import './Dashboard.css';
 const TOKEN_KEY = 'morbei_dashboard_token';
 
 // What is looked at every day, then what is only opened to do one job.
-const VIEWS = ['overview', 'orders', 'returns', 'products', 'photos', 'feedback', 'newsletter', 'discounts'];
+const VIEWS = ['overview', 'orders', 'returns', 'products', 'photos', 'customers', 'feedback', 'newsletter', 'discounts'];
 const TOOLS = ['emails'];
 const RANGES = [[1, '24 HOURS'], [7, '7 DAYS'], [30, '30 DAYS'], [90, '90 DAYS']];
 
@@ -262,6 +263,7 @@ const Dashboard = () => {
             {view === 'orders' && <AdminOrders token={token} />}
             {view === 'products' && <AdminProducts token={token} />}
             {view === 'photos' && <AdminPhotos token={token} />}
+            {view === 'customers' && <AdminCustomers token={token} />}
             {view === 'feedback' && <AdminFeedback token={token} />}
             {view === 'newsletter' && <AdminNewsletter token={token} />}
             {view === 'discounts' && <AdminDiscounts token={token} />}

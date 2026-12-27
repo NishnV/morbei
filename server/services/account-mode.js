@@ -11,8 +11,8 @@
  *                            customers. Accounts whose password we never had
  *                            get an emailed code. There is no way back from
  *                            this: Shopify misses what happens afterwards. So
- *                            first copy what only it has: customers who never
- *                            came back, their addresses, the newsletter list.
+ *                            first copy what only it has: COPY FROM SHOPIFY in
+ *                            the dashboard's CUSTOMERS tab (customer-copy.js).
  *
  * Sessions we gave out keep working whichever of these is set.
  */
