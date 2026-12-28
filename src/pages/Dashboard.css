@@ -442,6 +442,9 @@
 }
 
 .ord-email-edit .ret-note { min-width: 240px; text-transform: none; }
+/* Said in words as well: Safari shows today's date in an empty date box. */
+.ord-eta { display: flex; flex: 1; flex-direction: column; min-width: 210px; font-size: 10px; letter-spacing: 1.2px; color: rgba(255, 255, 255, 0.65); }
+.ord-eta .ret-note { flex: none; }
 
 /* No text-transform: these carry an email address, and an address shouted in
    capitals reads as a different string from the one the customer typed. */

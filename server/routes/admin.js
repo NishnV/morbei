@@ -58,7 +58,7 @@ router.get('/orders', async (req, res) => {
                     o.is_test, o.shipped_email_at, o.shopify_order_missing_at,
                     o.razorpay_payment_id, o.replacement_for_order_id,
                     o.discount_code, o.discount_paise, o.stock_short, o.cancel_claimed_at, o.refund_id,
-                    o.shipped_at, o.tracking_company, o.tracking_number, o.tracking_url,
+                    o.shipped_at, o.tracking_company, o.tracking_number, o.tracking_url, o.estimated_delivery,
                     COALESCE(o.email, u.email) AS recipient,
                     (o.email IS NOT NULL) AS email_corrected
                FROM orders o
@@ -160,6 +160,7 @@ router.get('/orders', async (req, res) => {
                     trackingCompany: t.trackingCompany,
                     trackingNumber: t.trackingNumber,
                     trackingUrl: t.trackingUrl,
+                    estimatedDelivery: o.estimated_delivery,
                     // Paid for after it had sold out: what there was none of.
                     stockShort: o.status === 'paid' && !o.shipped_at ? o.stock_short : null,
                     cancelling: Boolean(o.cancel_claimed_at) && o.status !== 'cancelled',
@@ -305,6 +306,18 @@ router.post('/orders/:id/fulfil', async (req, res) => {
     if (trackingUrl && !/^https:\/\/[^\s"'<>]+$/i.test(trackingUrl)) {
         return res.status(400).json({ error: 'The tracking link must be a full web address starting with https://' });
     }
+    // Missing only from a dashboard opened before it was asked for; the email
+    // then works the date out from the day of the order, as it used to.
+    const estimated = req.body?.estimatedDelivery || null;
+    if (estimated !== null) {
+        const today = Date.parse(new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10)); // in India
+        const at = typeof estimated === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(estimated) ? Date.parse(estimated) : NaN;
+        if (Number.isNaN(at) || new Date(at).toISOString().slice(0, 10) !== estimated) {
+            return res.status(400).json({ error: 'That estimated delivery date is not a date.' });
+        }
+        if (at < today) return res.status(400).json({ error: 'The estimated delivery date has already passed.' });
+        if (at > today + 90 * 86400000) return res.status(400).json({ error: 'The estimated delivery date is more than 90 days away. Check the month and year.' });
+    }
 
     try {
         const order = await get('SELECT * FROM orders WHERE id = $1', [id]);
@@ -336,11 +349,11 @@ router.post('/orders/:id/fulfil', async (req, res) => {
         // The same row a cancellation claims, so a parcel cannot leave while
         // its money is on the way back.
         const shipped = await run(
-            `UPDATE orders SET shipped_at = now(), tracking_company = $2, tracking_number = $3, tracking_url = $4
+            `UPDATE orders SET shipped_at = now(), tracking_company = $2, tracking_number = $3, tracking_url = $4, estimated_delivery = $5
               WHERE id = $1 AND shipped_at IS NULL
                 ${ours ? "AND status = 'paid' AND cancel_claimed_at IS NULL AND refund_id IS NULL" : ''}`,
             [id, carrier || fulfillment?.tracking_company || null, trackingNumber || fulfillment?.tracking_number || null,
-                trackingUrl || fulfillment?.tracking_url || null]
+                trackingUrl || fulfillment?.tracking_url || null, estimated]
         );
         if (ours && !shipped.rowCount) {
             return res.status(409).json({ error: 'This order has already been shipped, or is being cancelled. Reload the page to see.' });
@@ -361,7 +374,7 @@ router.post('/orders/:id/fulfil', async (req, res) => {
                     let cartLines = [];
                     try { cartLines = JSON.parse(order.items); } catch { /* the notice stands without a list */ }
                     return sendShipmentNotice({
-                        order,
+                        order: { ...order, estimated_delivery: estimated },
                         user,
                         cartLines,
                         tracking: {

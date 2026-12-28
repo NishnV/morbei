@@ -117,23 +117,28 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * arrive is a promise nothing here can keep, and the customer who reads it
  * as a commitment writes in on the 28th.
  *
- * Null once the date is no longer ahead. A shipping notice counts from the
- * day of the order, so a parcel that left late was announced with an
- * estimate that had already gone by.
+ * The date chosen when the parcel was sent, if there is one. Otherwise worked
+ * out from the day of the order, and null once that is no longer ahead: a
+ * parcel that left late was announced with an estimate that had gone by.
  *
  * Worked in Indian time by shifting the clock and reading it as UTC: the
  * server runs in UTC, where an order placed before 5.30am is still yesterday.
  */
 function deliveryByDate(order) {
-    const method = (order.shipping_method || 'standard').toLowerCase();
-    let left = DELIVERY_DAYS[method] || DELIVERY_DAYS.standard;
-    const d = new Date(new Date(order.created_at || Date.now()).getTime() + IST_MS);
-    while (left > 0) {
-        d.setUTCDate(d.getUTCDate() + 1);
-        if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6) left -= 1;
+    const chosen = order.estimated_delivery;
+    const d = chosen
+        ? new Date(`${chosen}T00:00:00Z`)
+        : new Date(new Date(order.created_at || Date.now()).getTime() + IST_MS);
+    if (!chosen) {
+        const method = (order.shipping_method || 'standard').toLowerCase();
+        let left = DELIVERY_DAYS[method] || DELIVERY_DAYS.standard;
+        while (left > 0) {
+            d.setUTCDate(d.getUTCDate() + 1);
+            if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6) left -= 1;
+        }
+        const today = Math.floor((Date.now() + IST_MS) / DAY_MS);
+        if (Math.floor(d.getTime() / DAY_MS) <= today) return null;
     }
-    const today = Math.floor((Date.now() + IST_MS) / DAY_MS);
-    if (Math.floor(d.getTime() / DAY_MS) <= today) return null;
     const n = d.getUTCDate();
     const suffix = n % 10 === 1 && n !== 11 ? 'ST' : n % 10 === 2 && n !== 12 ? 'ND'
         : n % 10 === 3 && n !== 13 ? 'RD' : 'TH';
@@ -273,6 +278,8 @@ const PHONE_CSS = `
   .m-fb-view { line-height:15px !important; font-size:6px !important; }
   .m-fb-view-a { font-size:6px !important; }
   .m-code { padding-left:20px !important; padding-right:20px !important; }
+  .m-disc { padding-left:16px !important; padding-right:16px !important; }
+  .m-disc-code { font-size:16px !important; letter-spacing:2px !important; }
 `;
 
 /** One email's own phone header spacing, from its phone frame. */
@@ -872,7 +879,7 @@ function feedbackBlock(order) {
                out to the page that can. -->
           <tr><td align="center" valign="top" height="95" class="c-w m-fb-note" style="height:95px;padding:15px 16px 0;font-family:${FONT_SANS};font-size:10px;line-height:14px;letter-spacing:0.1em;color:#ffffff;text-transform:uppercase;">
             <a href="${SITE_URL}/feedback?t=${encodeURIComponent(token)}" class="c-w"
-               style="color:#ffffff;text-decoration:none;">NOT SATISFIED? TELL US WHY.</a>
+               style="color:#ffffff;text-decoration:none;">TELL US MORE</a>
           </td></tr>
         </table>
       </td></tr>
@@ -1157,14 +1164,16 @@ ${messageBody([
  * The gap above is a spacer row as well as a margin: Outlook's Word engine
  * ignores margins on a table. Falsy entries are dropped, so a conditional
  * paragraph can be passed as `cond && text`.
+ *
+ * `width` keeps the text to the same edges as a picture that wide below it.
  */
-function messageBody(paras, align = 'center', top = 68) {
-    const para = (text) => `<tr><td style="padding:0 ${align === 'center' ? 8 : 24}px 28px;">
+function messageBody(paras, align = 'center', top = 68, width = 0) {
+    const para = (text) => `<tr><td style="padding:0 ${width ? 0 : align === 'center' ? 8 : 24}px 28px;">
         <p class="c-m" style="margin:0;color:#8a8a8a;font-family:${FONT_SANS};
                   font-size:10px;line-height:20px;letter-spacing:1px;text-align:${align};
                   font-style:italic;text-transform:uppercase;">${text}</p></td></tr>`;
-    return `<tr><td style="padding:0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
-                  style="margin-top:${Math.min(34, top)}px;">
+    return `<tr><td${width ? ' align="center"' : ''} style="padding:0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+                  style="${width ? `width:100%;max-width:${width}px;margin:${Math.min(34, top)}px auto 0;` : `margin-top:${Math.min(34, top)}px;`}">
     ${top > 34 ? `<tr><td style="height:${top - 34}px;line-height:${top - 34}px;font-size:0;">&nbsp;</td></tr>` : ''}
     ${paras.filter(Boolean).map(para).join('\n    ')}
 </table></td></tr>`;
@@ -1243,7 +1252,7 @@ async function sendWelcome({ email, firstName, subscriber = false, unsubscribeUr
             // The design puts the name in the heading and drops the eyebrow.
             heading: name ? `WELCOME ${esc(name.toUpperCase())}` : 'WELCOME TO MORBEI',
             intro: "WE'RE GLAD YOU'VE FOUND YOUR WAY TO MORBEI!",
-            body: messageBody([
+            body: `${messageBody([
                 'Some clothes simply complete an outfit. Others change the way you carry '
         + 'yourself. <strong class="c-w" style="color:#ffffff;">We believe in the latter.</strong>',
                 "There's something about a great outfit that changes everything. The way you "
@@ -1256,9 +1265,7 @@ async function sendWelcome({ email, firstName, subscriber = false, unsubscribeUr
         + 'editorials and pre-launch access.'
                     : "Now that you've joined us, you're all set to explore our collections, discover "
         + 'new arrivals, save your favourite pieces to your wishlist and keep track of your orders.',
-                offer && (`<strong class="c-w" style="color:#ffffff;">Use code ${esc(offer.code)} for `
-        + `${esc(offer.label)}.</strong>`),
-            ]),
+            ], 'center', 68, 559)}${discountBox(offer, '', 'center', 16)}`,
             // No separate button: the design's SHOP NOW is on the photograph below.
             // Below the button on purpose. Gmail clips a long message and
             // hides the rest behind "View entire message", and a photograph
@@ -1669,7 +1676,7 @@ function discountBox(discount, note, align, top) {
     return `
       <tr><td align="${align}" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:${top}px 24px 0 24px;">
         ${gmailKeep(`<table role="presentation" ${boxAlign(align)} cellpadding="0" cellspacing="0" border="0">
-          <tr><td align="center" class="br gm-skip" style="border:1px solid #ffffff;padding:20px 40px;">
+          <tr><td align="center" class="br gm-skip m-disc" style="border:1px solid #ffffff;padding:20px 40px;">
             <div class="c-w m-disc-t" style="font-family:${FONT_SANS};font-weight:300;font-size:8px;line-height:15px;letter-spacing:1.6px;color:#ffffff;">USE CODE</div>
             <div class="c-w m-disc-code" style="padding-top:4px;font-family:${FONT_SERIF};font-size:18px;line-height:28px;letter-spacing:3px;color:#ffffff;">${esc(discount.code)}</div>
             <div class="c-w m-disc-t" style="padding-top:4px;font-family:${FONT_SANS};font-weight:800;font-size:8px;line-height:15px;letter-spacing:1.2px;color:#ffffff;text-transform:uppercase;">${esc(discount.label)}${esc(ends)}</div>

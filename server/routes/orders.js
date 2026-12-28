@@ -18,6 +18,7 @@ function serializeOrder(o) {
         discountAmount: Number(o.discount_paise || 0) / 100,
         shippingAmount: orderMoney(o).shippingPaise / 100,
         shippingMethod: o.shipping_method,
+        estimatedDelivery: o.estimated_delivery,
         shippingAddress: JSON.parse(o.shipping_address || '{}'),
         items: JSON.parse(o.items || '[]'),
         razorpayOrderId: o.razorpay_order_id,

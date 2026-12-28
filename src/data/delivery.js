@@ -48,9 +48,13 @@ function addBusinessDays(from, days) {
     return d;
 }
 
+const fmt = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase();
+
+/** "JAN 5", for the date chosen when the order was sent, kept as "2027-01-05". */
+export const deliveryDay = (day) => fmt(new Date(`${day}T12:00:00`));
+
 /** "JAN 1 - JAN 12", the window counted from `from` in the business days it is sold in. */
 export function deliveryDates(option, from = new Date()) {
-    const fmt = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase();
     return `${fmt(addBusinessDays(from, option.minDays))} - ${fmt(addBusinessDays(from, option.maxDays))}`;
 }
 

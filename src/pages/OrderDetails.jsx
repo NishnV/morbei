@@ -4,7 +4,7 @@ import { ordersAPI, shippingAPI } from '../lib/api';
 import Modal from '../components/ui/Modal';
 import './Checkout.css';
 import { shopifyImage } from '../utils/shopifyImage';
-import { getDeliveryOption, deliveryDates } from '../data/delivery';
+import { getDeliveryOption, deliveryDates, deliveryDay } from '../data/delivery';
 import { FULFILLMENT_STEPS, getStatusIndex, canReturn, returnWindow } from '../utils/orderStatus';
 
 const OrderDetails = () => {
@@ -240,10 +240,15 @@ const OrderDetails = () => {
                                             ) : (
                                                 <span className="est-delivery-badge">AWB {order.trackingNumber}</span>
                                             )}
+                                            {order.estimatedDelivery && (
+                                                <span className="est-delivery-badge">ESTIMATED DELIVERY BY {deliveryDay(order.estimatedDelivery)}</span>
+                                            )}
                                         </div>
                                     ) : (
                                         <span className="est-delivery-badge">
-                                            ESTIMATED DELIVERY {deliveryDates(getDeliveryOption(order.shippingMethod), order.createdAt || new Date())}
+                                            ESTIMATED DELIVERY {order.estimatedDelivery
+                                                ? `BY ${deliveryDay(order.estimatedDelivery)}`
+                                                : deliveryDates(getDeliveryOption(order.shippingMethod), order.createdAt || new Date())}
                                         </span>
                                     )}
                                 </div>

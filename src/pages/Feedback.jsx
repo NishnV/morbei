@@ -122,7 +122,7 @@ const Feedback = () => {
                         )}
                         {tapSaved && (
                             <p className="fb-body">
-                                THANK YOU — YOUR RATING IS SAVED. TELL US MORE BELOW IF YOU LIKE.
+                                THANK YOU — YOUR RATING IS SAVED.
                             </p>
                         )}
 
@@ -142,7 +142,7 @@ const Feedback = () => {
                         </div>
 
                         <label className="fb-label" htmlFor="fb-comment">
-                            NOT SATISFIED? TELL US WHY.
+                            TELL US MORE
                         </label>
                         <textarea
                             id="fb-comment"

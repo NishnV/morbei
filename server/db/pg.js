@@ -714,6 +714,8 @@ export async function initDB() {
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_company TEXT;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_number TEXT;
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_url TEXT;
+        -- 'YYYY-MM-DD', chosen when it was sent. Text, so no time zone can move it.
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS estimated_delivery TEXT;
         -- Paid for after its hold ran out, and sold by then: what is missing.
         ALTER TABLE orders ADD COLUMN IF NOT EXISTS stock_short TEXT;
     `);

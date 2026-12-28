@@ -16,6 +16,9 @@ const rs = (paise) => (paise == null ? '—' : `RS. ${Math.round(paise / 100).to
 const date = (iso) =>
     iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—';
 
+/** The day this many days from now, in India, as a date box wants it. */
+const isoDay = (ahead) => new Date(Date.now() + ahead * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
 /** Made, not shipped, and still there to ship. */
 const canShip = (o) => o.made && !o.deliveredAt && !o.shopifyOrderMissing && o.fulfillmentStatus !== 'fulfilled';
 
@@ -37,6 +40,7 @@ const AdminOrders = ({ token }) => {
     const [carriers, setCarriers] = useState({});
     const [awbs, setAwbs] = useState({});
     const [links, setLinks] = useState({});
+    const [etas, setEtas] = useState({});
     const [note, setNote] = useState('');
     // The order whose email is being corrected, and the box's contents.
     const [editingEmail, setEditingEmail] = useState(null);
@@ -95,17 +99,23 @@ const AdminOrders = ({ token }) => {
         const carrier = (carriers[order.id] || '').trim();
         const awb = (awbs[order.id] || '').trim();
         const link = (links[order.id] || '').trim();
+        const eta = etas[order.id];
+        if (!eta) {
+            window.alert(`Choose the estimated delivery date for order #${order.orderNumber} first.\n\nIt goes in the email to the customer.`);
+            return;
+        }
         if (!window.confirm(
             `Fulfil order #${order.orderNumber}?\n\n`
-            + `${carrier || '(no carrier)'} ${awb || '(no tracking number)'}\n\n`
-            + `This marks it shipped${order.inShopify ? ' in Shopify' : ''} and emails the customer the tracking.`
+            + `${carrier || '(no carrier)'} ${awb || '(no tracking number)'}\n`
+            + `Estimated delivery: ${date(`${eta}T12:00:00+05:30`)}\n\n`
+            + `This marks it shipped${order.inShopify ? ' in Shopify' : ''} and emails the customer the tracking and the delivery date.`
             + `${order.inShopify ? ' Shopify will not send its own notification.' : ' It cannot be cancelled after that.'}`
         )) return;
         if (!confirmDeliverable(order, 'fulfil it')) return;
         setBusyId(order.id);
         setError('');
         try {
-            await adminAPI.fulfil(token, order.id, { carrier, trackingNumber: awb, trackingUrl: link });
+            await adminAPI.fulfil(token, order.id, { carrier, trackingNumber: awb, trackingUrl: link, estimatedDelivery: eta });
             await load();
         } catch (err) {
             setError(err.message);
@@ -300,6 +310,7 @@ const AdminOrders = ({ token }) => {
                         {o.trackingCompany && <div><dt>CARRIER</dt><dd>{o.trackingCompany}</dd></div>}
                         {o.trackingNumber && <div><dt>TRACKING NUMBER</dt><dd>{o.trackingNumber}</dd></div>}
                         {o.trackingUrl && <div><dt>TRACKING LINK</dt><dd><a href={o.trackingUrl} target="_blank" rel="noreferrer">OPEN</a></dd></div>}
+                        {o.estimatedDelivery && <div><dt>ESTIMATED DELIVERY</dt><dd>{date(`${o.estimatedDelivery}T12:00:00+05:30`)}</dd></div>}
                         {o.shippedEmailAt && <div><dt>SHIPPING EMAIL SENT</dt><dd>{date(o.shippedEmailAt)}</dd></div>}
                         {o.deliveredAt && <div><dt>DELIVERED</dt><dd>{date(o.deliveredAt)}</dd></div>}
                     </dl>
@@ -327,6 +338,17 @@ const AdminOrders = ({ token }) => {
                                     value={links[o.id] || ''}
                                     onChange={(e) => setLinks((p) => ({ ...p, [o.id]: e.target.value }))}
                                 />
+                                <label className="ord-eta">
+                                    DELIVERY DATE{!etas[o.id] && ' — NOT CHOSEN'}
+                                    <input
+                                        className="ret-note disc-select"
+                                        type="date"
+                                        min={isoDay(0)}
+                                        max={isoDay(90)}
+                                        value={etas[o.id] || ''}
+                                        onChange={(e) => setEtas((p) => ({ ...p, [o.id]: e.target.value }))}
+                                    />
+                                </label>
                                 <button className="ret-btn" disabled={busyId === o.id} onClick={() => fulfil(o)}>
                                     FULFIL &amp; NOTIFY
                                 </button>
