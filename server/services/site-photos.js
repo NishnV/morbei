@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { all, get, run, withTransaction } from '../db/pg.js';
 import { listSiteImages } from './shopify-storefront.js';
 import {
@@ -174,21 +175,55 @@ export async function showSiteVideo(slot, show) {
 /* ── Shopify addresses written down long ago ── */
 
 const OLD = 'cdn.shopify.com';
+const isOld = (value) => /^(https?:)?\/\/cdn\.shopify\.com\//.test(value);
+// A file of this shop's and nothing else: a wishlist is written by the browser.
+const OLD_FILE = /^https:\/\/cdn\.shopify\.com\/s\/files\/1\/0740\/8159\/9662\/(files|products)\/[\w.-]+$/;
+const AT_ONCE = 30;
 const fileOf = (url) => String(url).split('?')[0];
 const last = (key) => String(key).split('/').pop();
 
-/** The same value with every Shopify photo in it changed for ours. What we do not have is left. */
+/**
+ * The same value with every Shopify photo in it changed for what photoFor
+ * says: another address, null when the photo is gone, undefined to leave it.
+ */
 function changed(value, photoFor) {
-    if (typeof value === 'string') return value.includes(OLD) ? photoFor(value) || value : value;
-    if (Array.isArray(value)) return value.map((v) => changed(v, photoFor));
+    if (typeof value === 'string') {
+        const photo = isOld(value) ? photoFor(value) : undefined;
+        return photo === undefined ? value : photo;
+    }
+    if (Array.isArray(value)) {
+        return value.map((v) => [v, changed(v, photoFor)]).filter(([was, is]) => is !== null || was === null).map(([, is]) => is);
+    }
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, changed(v, photoFor)]));
     return value;
 }
 
 /**
+ * A photo of something that is no longer in the shop: copied to our storage,
+ * or null when Shopify has not got it either. Undefined when that could not be
+ * found out, so that it is tried again.
+ */
+async function rescue(file) {
+    if (!OLD_FILE.test(file)) return undefined;
+    try {
+        const res = await fetch(file, { method: 'HEAD', signal: AbortSignal.timeout(15000) });
+        if (res.status === 404 || res.status === 410) return null;
+        if (!res.ok || !uploadsConfigured) return undefined;
+        const name = `old-${crypto.createHash('sha1').update(file).digest('hex').slice(0, 16)}`;
+        const stored = await storePhoto(file, name);
+        return await makeSizes(stored.url) ? stored.url : undefined;
+    } catch (err) {
+        console.error('Old photo not copied:', err.message);
+        return undefined;
+    }
+}
+
+/**
  * Orders and wishlists keep the photo's address from the day they were made.
  * Each is changed for our copy of that photo or, if the product has had new
- * photos since, for the product's first one. Safe to run again and again.
+ * photos since, for the product's first one. When the product has left the
+ * shop its photo is copied, or taken out if it no longer exists: the pages
+ * have something to show in its place. Safe to run again and again.
  */
 export async function replaceOldPhotos() {
     const [orders, saved] = await Promise.all([
@@ -209,31 +244,40 @@ export async function replaceOldPhotos() {
     const ofVariant = byKey(variants, variantKey, 'product_id');
     const ofProduct = byKey(products, productKey, 'id');
 
+    const rows = [
+        ...orders.map((o) => ({
+            table: 'orders', column: 'items', id: o.id, text: o.items,
+            make: (items, photoFor) => items.map((i) => changed(i, photoFor(ofVariant.get(String(i.variantId))))),
+        })),
+        ...saved.map((w) => ({
+            table: 'wishlist', column: 'product_data', id: w.id, text: w.product_data,
+            make: (data, photoFor) => changed(data, photoFor(ofProduct.get(String(w.product_id)))),
+        })),
+    ];
+    const made = ({ text, make }, photoFor) => {
+        try { return JSON.stringify(make(JSON.parse(text), photoFor)); } catch { return text; }
+    };
+
+    const rest = new Map();
+    const photoFor = (productId) => (url) => {
+        const ours = same.get(fileOf(url)) || firstOf(productId);
+        if (!ours && !rest.has(fileOf(url))) rest.set(fileOf(url), undefined);
+        return ours || rest.get(fileOf(url));
+    };
+    for (const row of rows) made(row, photoFor); // finds out which are left over
+    for (const file of [...rest.keys()].slice(0, AT_ONCE)) rest.set(file, await rescue(file));
+
     let done = 0;
     let left = 0;
-    // Only if nobody has changed the row since it was read.
-    const write = async (table, column, row, make) => {
-        let text;
-        try {
-            text = JSON.stringify(make(JSON.parse(row[column])));
-        } catch {
-            left += 1;
-            return;
-        }
+    for (const row of rows) {
+        const text = made(row, photoFor);
         if (text.includes(OLD)) left += 1;
-        if (text === row[column]) return;
-        const { rowCount } = await run(`UPDATE ${table} SET ${column} = $1 WHERE id = $2 AND ${column} = $3`, [text, row.id, row[column]]);
+        if (text === row.text) continue;
+        // Only if nobody has changed the row since it was read.
+        const { rowCount } = await run(
+            `UPDATE ${row.table} SET ${row.column} = $1 WHERE id = $2 AND ${row.column} = $3`, [text, row.id, row.text]
+        );
         done += rowCount;
-    };
-    for (const o of orders) {
-        await write('orders', 'items', o, (items) => items.map((i) => (
-            changed(i, (url) => same.get(fileOf(url)) || firstOf(ofVariant.get(String(i.variantId))))
-        )));
-    }
-    for (const w of saved) {
-        await write('wishlist', 'product_data', w, (data) => (
-            changed(data, (url) => same.get(fileOf(url)) || firstOf(ofProduct.get(String(w.product_id))))
-        ));
     }
     return { changed: done, left };
 }
