@@ -1639,10 +1639,12 @@ const NEWSLETTER_CSS = `
 
 const NEWSLETTER_PHOTO = [360, 232]; // wide, and on a phone; all are 4:5
 
+const productLink = (p) => `${SITE_URL}/product/${encodeURIComponent(p.handle)}`;
+
 function productCard(p, size) {
     const w = Math.round((NEWSLETTER_PHOTO[0] * size) / 100);
     const h = Math.round(w * 1.25);
-    const href = `${SITE_URL}/product/${encodeURIComponent(p.handle)}`;
+    const href = productLink(p);
     const price = p.compareAt
         ? `<span class="c-m" style="color:#8a8a8a;text-decoration:line-through;font-weight:300;">${rupees(p.compareAt)}</span>&nbsp;&nbsp;${rupees(p.price)}`
         : rupees(p.price);
@@ -1794,6 +1796,9 @@ function onBackground(html, { background, ground: average, ink, fade, fit, rooms
  * the browser saved. The unsubscribe link is a placeholder in the preview and
  * per recipient in a real send.
  *
+ * `heroProduct` is the product the header image shows, whose page it leads to;
+ * without one it leads where the button does.
+ *
  * `order` is the boxes from top to bottom. The wordmark above them and the
  * contact and unsubscribe lines below stay where they are.
  *
@@ -1803,7 +1808,7 @@ function onBackground(html, { background, ground: average, ink, fade, fit, rooms
  * is the space above each box, which is as far up as it can go. `mark` names
  * the boxes in the markup, for dragging them in the preview.
  */
-export function renderNewsletter({ content, products = [], discount = null, unsubscribeUrl = '#', order = NEWSLETTER_BOXES, mark = false }) {
+export function renderNewsletter({ content, products = [], heroProduct = null, discount = null, unsubscribeUrl = '#', order = NEWSLETTER_BOXES, mark = false }) {
     const c = content || {};
     const css = [];
     const alignOf = (box) => c.align?.[box] || 'center';
@@ -1863,7 +1868,7 @@ export function renderNewsletter({ content, products = [], discount = null, unsu
           <tr><td align="center" height="${scaled(700, 'image')}" bgcolor="#0a0a0a" class="bg-d m-hero gm-skip"
                   background="${esc(heroSrc)}"
                   style="height:${scaled(700, 'image')}px;background-color:#0a0a0a;background-image:url('${esc(heroSrc)}');background-size:${clear ? 'contain' : 'cover'};background-position:center;background-repeat:no-repeat;">
-            <a href="${esc(siteLink(c.ctaLink))}" style="display:block;height:100%;text-decoration:none;">&nbsp;</a>
+            <a href="${esc(heroProduct ? productLink(heroProduct) : siteLink(c.ctaLink))}"${heroProduct ? ` aria-label="${esc(heroProduct.title)}"` : ''} style="display:block;height:100%;text-decoration:none;">&nbsp;</a>
           </td></tr>
         </table>
       </td></tr>${space(40)}` : ''),

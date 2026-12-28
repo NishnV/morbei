@@ -43,6 +43,8 @@ const HEX = /^#[0-9a-f]{6}$/i;
 const clean = (v, max) => String(v ?? '').replace(/\r\n?/g, '\n').trim().slice(0, max);
 const oneLine = (v, max) => clean(v, max).replace(/\s*\n\s*/g, ' ');
 
+const PRODUCT_ID = /^gid:\/\/(shopify|morbei)\/Product\/\d+$/;
+
 /** The editor's fields, trimmed and capped. Anything else is dropped. */
 export function normalizeContent(raw = {}) {
     const c = {
@@ -57,7 +59,7 @@ export function normalizeContent(raw = {}) {
         productsTitle: oneLine(raw.productsTitle, LIMITS.productsTitle).toUpperCase(),
         products: [...new Set((Array.isArray(raw.products) ? raw.products : [])
             .map(String)
-            .filter((id) => /^gid:\/\/(shopify|morbei)\/Product\/\d+$/.test(id)))].slice(0, MAX_PRODUCTS),
+            .filter((id) => PRODUCT_ID.test(id)))].slice(0, MAX_PRODUCTS),
         ctaLabel: oneLine(raw.ctaLabel, LIMITS.ctaLabel).toUpperCase(),
         ctaLink: oneLine(raw.ctaLink, LIMITS.ctaLink),
     };
@@ -69,6 +71,9 @@ export function normalizeContent(raw = {}) {
     // The same for chosen products: a cut-out photo to show instead of the shop's.
     const cut = c.products.filter((id) => isNewsletterPhoto(raw.cutouts?.[id]));
     if (cut.length) c.cutouts = Object.fromEntries(cut.map((id) => [id, raw.cutouts[id]]));
+
+    // The product the header image is a photo of, which is where it leads.
+    if (c.heroImage && PRODUCT_ID.test(raw.heroProduct)) c.heroProduct = raw.heroProduct;
 
     // The layout is kept only where it is not the usual one, so a newsletter
     // that never touched it still hashes as it did before there was one.
@@ -186,9 +191,19 @@ export async function resolveContent(content) {
     }
 
     let products = [];
-    if (c.products.length) {
+    let heroProduct = null;
+    if (c.products.length || c.heroProduct) {
         try {
-            const found = await findProductsByIds(c.products);
+            const found = await findProductsByIds([...new Set([...c.products, c.heroProduct].filter(Boolean))]);
+            if (c.heroProduct) {
+                const p = found.get(c.heroProduct);
+                if (!p) errors.push('The product in the header image no longer exists. Choose another image.');
+                else if (!p.active) errors.push(`The header image leads to ${p.title}, which is hidden from the shop. Choose another image, or show it in the shop first.`);
+                else {
+                    heroProduct = p;
+                    if (!p.inStock && !c.products.includes(p.id)) warnings.push(`${p.title}, in the header image, is out of stock.`);
+                }
+            }
             for (const id of c.products) {
                 const p = found.get(id);
                 if (!p) errors.push('A chosen product no longer exists — remove it.');
@@ -206,7 +221,7 @@ export async function resolveContent(content) {
         }
     }
 
-    return { content: c, products, discount, errors, warnings };
+    return { content: c, products, heroProduct, discount, errors, warnings };
 }
 
 /* ─────────────── backgrounds ─────────────── */
@@ -238,6 +253,7 @@ function renderTemplate(resolved, mark = false) {
         mark,
         content: resolved.content,
         products: resolved.products,
+        heroProduct: resolved.heroProduct,
         discount: resolved.discount,
         order: resolved.content.order,
         unsubscribeUrl: UNSUB_MARK,
@@ -258,6 +274,7 @@ export async function previewNewsletter(content) {
         warnings: resolved.warnings,
         hash: contentHash(resolved.content),
         products: resolved.products,
+        heroProduct: resolved.heroProduct,
         discount: resolved.discount,
     };
 }

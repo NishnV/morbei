@@ -291,6 +291,12 @@ const UploadButton = ({ label, busy, onFile, className = 'ret-btn ret-btn--ghost
     </label>
 );
 
+/** The flat photos, with nobody in them, are kept last on every product, so those two come first here. */
+const flatFirst = (p) => {
+    const photos = p.images || [p.image].filter(Boolean);
+    return [...photos.slice(-2), ...photos.slice(0, -2)];
+};
+
 const Editor = ({ token, id, onClose }) => {
     const [campaign, setCampaign] = useState(null);
     const [content, setContent] = useState(null);
@@ -321,6 +327,7 @@ const Editor = ({ token, id, onClose }) => {
     const [openBox, setOpenBox] = useState('heading');
     const [dragging, setDragging] = useState('');
     const [uploading, setUploading] = useState('');
+    const [choosing, setChoosing] = useState(false); // the header image, from the products' photos
     const [uncut, setUncut] = useState({}); // the photo that could not be cut out, and why
     const [backgrounds, setBackgrounds] = useState([]);
     const [looks, setLooks] = useState({}); // see groundOf
@@ -811,17 +818,27 @@ const Editor = ({ token, id, onClose }) => {
         }
     };
 
+    const heroProduct = content.heroProduct && (known.current.get(content.heroProduct) || preview?.heroProduct);
+    const search = (
+        <>
+            <input className="ret-note nl-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="SEARCH PRODUCTS" />
+            {searching && <p className="nl-hint">SEARCHING…</p>}
+        </>
+    );
     const uncutIds = products.filter((pid) => known.current.get(pid)?.image && !content.cutouts?.[pid]);
     const fields = {
         image: (
             <>
-                <Field label="IMAGE LINK" hint="Upload a photo, paste an https:// link, or pick USE AS IMAGE on a product.">
-                    <input className="ret-note" value={content.heroImage || ''} onChange={set('heroImage')} placeholder="https://" />
+                <Field label="IMAGE LINK" hint="Choose one of a product's photos, upload one, or paste an https:// link.">
+                    <input className="ret-note" value={content.heroImage || ''} onChange={(e) => patch({ heroImage: e.target.value, heroProduct: '' })} placeholder="https://" />
                 </Field>
                 {editable && (
                     <div className="nl-photo-actions">
+                        <button type="button" className="ret-btn ret-btn--ghost" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>
+                            {choosing ? 'CLOSE PRODUCT PHOTOS' : 'CHOOSE PRODUCT PHOTO'}
+                        </button>
                         <UploadButton label="UPLOAD PHOTO" busy={uploading === 'image'}
-                            onFile={(f) => upload('image', f, (url, clear) => patch({ heroImage: url, clearImage: clear ? url : '' }))} />
+                            onFile={(f) => upload('image', f, (url, clear) => patch({ heroImage: url, clearImage: clear ? url : '', heroProduct: '' }))} />
                         {content.heroImage && content.clearImage !== content.heroImage && (
                             <button type="button" className="ret-btn ret-btn--ghost" disabled={Boolean(uploading)} onClick={clearImage}>
                                 {uploading === 'clear' ? 'REMOVING…' : 'REMOVE BACKGROUND'}
@@ -836,6 +853,33 @@ const Editor = ({ token, id, onClose }) => {
                             : 'Remove background is for one item against a single flat colour.'}
                     </span>
                 ))}
+                {content.heroImage && (
+                    <span className="nl-hint nl-photo-hint">
+                        {heroProduct ? `Clicking it opens ${heroProduct.title}.` : 'Clicking it opens the same page as the button.'}
+                    </span>
+                )}
+                {editable && choosing && (
+                    <>
+                        {search}
+                        <div className="nl-photos">
+                            {results.map((p) => (
+                                <div key={p.id} role="group" aria-label={p.title}>
+                                    <span className="nl-result-title">{p.title}</span>
+                                    <div className="nl-photo-row">
+                                        {flatFirst(p).map((url, i) => (
+                                            <button type="button" key={url} className="nl-photo" aria-label={`Photo ${i + 1} of ${p.title}`}
+                                                aria-pressed={content.heroImage === url}
+                                                onClick={() => { patch({ heroImage: url, clearImage: '', heroProduct: p.id }); setUncut({}); setChoosing(false); }}>
+                                                <img src={thumb(url, 200)} alt="" loading="lazy" />
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            ))}
+                            {!searching && results.length === 0 && <p className="nl-hint">NO PRODUCT BY THAT NAME.</p>}
+                        </div>
+                    </>
+                )}
             </>
         ),
         heading: (
@@ -882,7 +926,7 @@ const Editor = ({ token, id, onClose }) => {
                                     <span className="nl-chosen-actions">
                                         <button type="button" className="dash-range-btn" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
                                         <button type="button" className="dash-range-btn" disabled={i === products.length - 1} onClick={() => move(i, 1)}>↓</button>
-                                        {p?.image && <button type="button" className="dash-range-btn" onClick={() => patch({ heroImage: cut || p.image, clearImage: cut || '' })}>USE AS IMAGE</button>}
+                                        {p?.image && <button type="button" className="dash-range-btn" onClick={() => patch({ heroImage: cut || p.image, clearImage: cut || '', heroProduct: pid })}>USE AS IMAGE</button>}
                                         {cut && <button type="button" className="dash-range-btn" onClick={() => { setSaveState('unsaved'); shopPhoto(pid); }}>SHOP PHOTO</button>}
                                         <button type="button" className="dash-range-btn" onClick={() => setProducts(products.filter((x) => x !== pid))}>✕</button>
                                     </span>
@@ -902,8 +946,7 @@ const Editor = ({ token, id, onClose }) => {
                 {editable && uncutIds.length > 0 && <span className="nl-hint nl-photo-hint">Uses each product&apos;s flat photo, not the one on a model.</span>}
                 {editable && products.length < 6 && (
                     <>
-                        <input className="ret-note nl-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="SEARCH PRODUCTS" />
-                        {searching && <p className="nl-hint">SEARCHING…</p>}
+                        {search}
                         <div className="nl-results">
                             {results.filter((p) => !products.includes(p.id)).map((p) => (
                                 <button type="button" key={p.id} className="nl-result" onClick={() => setProducts([...products, p.id])}>
