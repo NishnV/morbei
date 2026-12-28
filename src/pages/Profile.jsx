@@ -68,11 +68,12 @@ const Profile = () => {
         ordersAPI.list().then(setOrders).catch(() => setOrders([]));
     }, [customer]);
 
-    // From the sign-up popup: the email typed there, whose small print has
-    // already had them agree to hear from us.
+    // From the sign-up popup: the email typed there. It is on the newsletter
+    // list already, so that address is not asked about it again.
     const popupEmail = location.state?.signUpEmail || '';
     const [view, setView] = useState(() => (location.state?.from && !popupEmail ? 'login' : 'signup')); // login | signup | recover
-    const [form, setForm] = useState({ name: '', email: popupEmail, password: '', phone: '', notify: Boolean(popupEmail) });
+    const [form, setForm] = useState({ name: '', email: popupEmail, password: '', phone: '', notify: false });
+    const onList = Boolean(popupEmail) && form.email.trim().toLowerCase() === popupEmail.toLowerCase();
     const [message, setMessage] = useState('');
     const [addrForm, setAddrForm] = useState({ firstName: '', lastName: '', address1: '', address2: '', city: '', province: '', zip: '', country: 'India', phone: '' });
     const [addrMessage, setAddrMessage] = useState('');
@@ -288,7 +289,7 @@ const Profile = () => {
             firstName,
             lastName,
             phone: form.phone ? `+91${form.phone}` : undefined,
-            acceptsMarketing: form.notify,
+            acceptsMarketing: form.notify || onList,
         };
         if (!(await startVerification(form.email))) return;
         try {
@@ -298,7 +299,7 @@ const Profile = () => {
                 firstName,
                 lastName,
                 phone: form.phone ? `+91${form.phone}` : undefined,
-                acceptsMarketing: form.notify
+                acceptsMarketing: form.notify || onList
             });
         } catch (err) {
             setMessage(signUpMessage(err));
@@ -613,7 +614,7 @@ const Profile = () => {
                                 />
                             </div>
 
-                            <label className="profile-auth-checkbox-row">
+                            {!onList && <label className="profile-auth-checkbox-row">
                                 <input
                                     type="checkbox"
                                     name="notify"
@@ -624,7 +625,7 @@ const Profile = () => {
                                 <span className="profile-auth-checkbox-label">
                                     I would like to be notified on new releases
                                 </span>
-                            </label>
+                            </label>}
 
                             <button type="submit" disabled={loading} className="profile-auth-submit-btn">
                                 {loading ? 'CREATING ACCOUNT...' : 'CREATE ACCOUNT'}

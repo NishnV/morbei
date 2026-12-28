@@ -5,11 +5,13 @@ import { useCustomer } from '../hooks/useCustomer';
 import { useGlobalLoading } from '../context/LoadingContext';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { offerDiscountCode } from '../hooks/useDiscountCode';
+import { useNewsletter } from '../hooks/useNewsletter';
 import './SignUpPopup.css';
 
 /**
  * The first-order offer, once, to a visitor who is not signed in. SIGN UP
- * goes on to the CREATE YOUR ACCOUNT page with the email filled in.
+ * puts the email on the newsletter list, as the small print says, and goes on
+ * to the CREATE YOUR ACCOUNT page with it filled in.
  *
  * What it promises comes from the server: the first-order code that is on
  * and shown in the bag. With no such code there is no popup.
@@ -67,6 +69,7 @@ const SignUpPopup = () => {
     const { loading: pageLoading } = useGlobalLoading();
     const location = useLocation();
     const navigate = useNavigate();
+    const { subscribe } = useNewsletter('popup');
     const [seen, setSeen] = useState(wasSeen);
     const [offer, setOffer] = useState(null);
 
@@ -93,6 +96,7 @@ const SignUpPopup = () => {
     const signUp = (email) => {
         done();
         offerDiscountCode(offer.code);
+        subscribe(email); // not waited for; making the account tries again
         // Back to what they were looking at once the account is made.
         navigate('/profile', { state: { signUpEmail: email, from: location.pathname + location.search } });
     };
