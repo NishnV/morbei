@@ -116,10 +116,6 @@ const SAMPLES = [
     { id: 'return-received', group: 'Returns', name: 'Return request received', run: returned('received') },
     { id: 'return-approved-pickup', group: 'Returns', name: 'Return approved, we collect', run: returned('approved', { selfShip: false }) },
     { id: 'return-approved-post', group: 'Returns', name: 'Return approved, they post it', run: returned('approved', { selfShip: true }) },
-    {
-        id: 'return-in-transit', group: 'Returns', name: 'Return on its way back',
-        run: returned('in_transit', { returnCarrier: 'Delhivery', returnAwb: '0000000000' }),
-    },
     { id: 'return-arrived', group: 'Returns', name: 'Return arrived', run: returned('arrived') },
     {
         id: 'return-refunded', group: 'Returns', name: 'Refund issued',

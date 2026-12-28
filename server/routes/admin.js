@@ -524,7 +524,7 @@ router.post('/orders/:id/cancel', async (req, res) => {
 // short enough that a crash does not block the return for a working day.
 const STALE_CLAIM_MINUTES = 10;
 
-const STATUSES = ['requested', 'approved', 'in_transit', 'received', 'rejected', 'inspection_failed',
+const STATUSES = ['requested', 'approved', 'received', 'rejected', 'inspection_failed',
     'refunded', 'exchanged'];
 
 /** What this one item is worth, in paise, from the order's stored lines. */
@@ -794,18 +794,23 @@ router.get('/feedback', async (req, res) => {
     }
 });
 
+// A return used to be marked 'in_transit' between approved and received. We
+// book the pickups ourselves, so that step is gone; one that was left there is
+// an approved return whose parcel has not arrived.
+const RETURN_STATUS = "CASE r.status WHEN 'in_transit' THEN 'approved' ELSE r.status END";
+
 router.get('/returns', async (req, res) => {
     try {
         const status = STATUSES.includes(req.query.status) ? req.query.status : null;
         const rows = await all(
-            `SELECT r.*, o.total_amount, o.items AS order_items, o.razorpay_payment_id, o.delivered_at,
+            `SELECT r.*, ${RETURN_STATUS} AS status, o.total_amount, o.items AS order_items, o.razorpay_payment_id, o.delivered_at,
                     o.discount_code, o.discount_paise, o.shopify_order_id, o.is_test,
                     COALESCE((SELECT SUM(r2.refund_amount_paise) FROM returns r2
                                WHERE r2.order_id = r.order_id AND r2.status = 'refunded'), 0)
                       AS order_refunded_paise
                FROM returns r
                LEFT JOIN orders o ON o.id = r.order_id
-              ${status ? 'WHERE r.status = $1' : ''}
+              ${status ? `WHERE ${RETURN_STATUS} = $1` : ''}
               ORDER BY r.created_at DESC
               LIMIT 100`,
             status ? [status] : []
@@ -836,8 +841,7 @@ router.get('/returns', async (req, res) => {
                 adminNote: r.admin_note,
                 createdAt: r.created_at,
                 deliveredAt: r.delivered_at,
-                // The journey back, so the queue shows what is being waited on
-                // rather than a row that looks the same from approval to refund.
+                // Only on returns from when the pickup's tracking was typed in.
                 returnCarrier: r.return_carrier,
                 returnAwb: r.return_awb,
                 receivedAt: r.received_at,
@@ -864,7 +868,7 @@ router.get('/returns', async (req, res) => {
                 refundable: Boolean(r.razorpay_payment_id),
             })),
             counts: Object.fromEntries(
-                (await all(`SELECT status, COUNT(*)::int AS n FROM returns GROUP BY status`))
+                (await all(`SELECT ${RETURN_STATUS} AS status, COUNT(*)::int AS n FROM returns r GROUP BY 1`))
                     .map((c) => [c.status, c.n])
             ),
         });
@@ -884,7 +888,7 @@ router.get('/returns', async (req, res) => {
  * decision and a payment.
  */
 router.post('/returns/:id', async (req, res) => {
-    const { action, note, selfShip, carrier, awb, restockOnRefund } = req.body || {};
+    const { action, note, selfShip, awb, restockOnRefund } = req.body || {};
     const id = parseInt(req.params.id, 10);
     if (!Number.isFinite(id)) return res.status(400).json({ error: 'Bad id' });
 
@@ -909,30 +913,6 @@ router.post('/returns/:id', async (req, res) => {
                 selfShip: Boolean(selfShip),
             });
             return res.json({ id, status: next });
-        }
-
-        // Record the journey back. Either we booked a pickup or the customer
-        // posted it and sent the tracking; from here the return is visibly in
-        // transit rather than sitting indistinguishable from every other
-        // approved row.
-        if (action === 'in_transit') {
-            if (row.status !== 'approved') {
-                return res.status(409).json({ error: 'Approve the return first.' });
-            }
-            const c = typeof carrier === 'string' ? carrier.trim().slice(0, 80) : '';
-            const a = typeof awb === 'string' ? awb.trim().slice(0, 80) : '';
-            if (!c && !a) {
-                return res.status(400).json({ error: 'Give a carrier or a tracking number.' });
-            }
-            const claimed = await run(
-                `UPDATE returns SET status = 'in_transit', return_carrier = $1, return_awb = $2, updated_at = now()
-                  WHERE id = $3 AND status = 'approved'`,
-                [c || null, a || null, id]
-            );
-            if (!claimed.rowCount) return res.status(409).json({ error: `Already ${row.status}` });
-
-            notifyReturn('in_transit', row, { returnCarrier: c, returnAwb: a });
-            return res.json({ id, status: 'in_transit', returnCarrier: c, returnAwb: a });
         }
 
         // The parcel is on the shelf. This is the gate the refund and exchange

@@ -1416,20 +1416,13 @@ const RETURN_COPY = {
         status: (d) => (d.selfShip ? 'PLEASE POST IT TO US' : 'WE ARE BOOKING A PICKUP'),
         next: (d) => (d.selfShip
             ? 'Keep the item unused and unworn, with its tags and original packaging intact, and post it to the address below. Reply to this email with the courier and tracking number once it is on its way, and we will take it from there.'
-            : 'We will send the pickup tracking details shortly. Please keep the item unused and unworn, with its tags and original packaging intact, and ready to hand over.')
+            : 'We are arranging for a courier to collect it from you. Please keep the item unused and unworn, with its tags and original packaging intact, and ready to hand over.')
             // Typed on the dashboard for the customer — "pickup within 2-5
             // days" — and until now stored there and never sent.
             + (d.note ? `<br><br>${esc(d.note)}` : ''),
         extra: (d) => (d.selfShip
             ? hairline(40, 'm-hl-total') + labelledBlock('SEND IT TO', RETURN_ADDRESS.map(esc).join('<br>'))
             : ''),
-    },
-    in_transit: {
-        subject: (n) => `Your return is on its way back — order #${n}`,
-        heading: 'YOUR RETURN IS ON ITS WAY BACK',
-        status: (d) => ([d.returnCarrier, d.returnAwb].filter(Boolean).map((v) => esc(v)).join(' · ')
-            || 'ON ITS WAY BACK TO US'),
-        next: () => 'We will check the piece over as soon as it reaches us and write again. A refund or a replacement usually follows within two working days of it arriving.',
     },
     arrived: {
         subject: (n) => `We have your return — order #${n}`,

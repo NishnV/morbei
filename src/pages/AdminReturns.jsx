@@ -25,13 +25,9 @@ const RESOLUTION_LABELS = {
     exchange_product: 'Exchange — product',
 };
 
-// in_transit and received were added without tabs, so the two states that
-// exist to show what you are waiting on were the only two with no queue — a
-// return marked "coming back" vanished from NEW and APPROVED into ALL.
 const TABS = [
     ['requested', 'NEW'],
     ['approved', 'APPROVED'],
-    ['in_transit', 'COMING BACK'],
     ['received', 'RECEIVED'],
     ['refunded', 'REFUNDED'],
     ['exchanged', 'EXCHANGED'],
@@ -49,10 +45,6 @@ const AdminReturns = ({ token }) => {
     const [error, setError] = useState('');
     const [busyId, setBusyId] = useState(null);
     const [notes, setNotes] = useState({});
-    // Carrier and tracking for the journey back, whether we booked the pickup
-    // or the customer posted it and told us the number.
-    const [carriers, setCarriers] = useState({});
-    const [awbs, setAwbs] = useState({});
 
     const load = useCallback(async () => {
         setError('');
@@ -182,7 +174,7 @@ const AdminReturns = ({ token }) => {
                         <div><dt>FROM</dt><dd>{r.fullName} · {r.email} · {r.phone}</dd></div>
                         <div><dt>RAISED</dt><dd>{date(r.createdAt)}</dd></div>
                         {(r.returnCarrier || r.returnAwb) && (
-                            <div><dt>COMING BACK</dt><dd>{[r.returnCarrier, r.returnAwb].filter(Boolean).join(' · ')}</dd></div>
+                            <div><dt>PICKUP</dt><dd>{[r.returnCarrier, r.returnAwb].filter(Boolean).join(' · ')}</dd></div>
                         )}
                         {r.refundedPaise && (
                             <div><dt>REFUNDED</dt><dd>{rs(r.refundedPaise)}{r.refundId ? ` · ${r.refundId}` : ''}</dd></div>
@@ -211,7 +203,7 @@ const AdminReturns = ({ token }) => {
 
                     {r.adminNote && <p className="ret-text ret-text--dim">NOTE: {r.adminNote}</p>}
 
-                    {(['requested', 'approved', 'in_transit', 'received', 'refunded'].includes(r.status) || (r.status === 'exchanged' && !r.inShopify)) && (
+                    {(['requested', 'approved', 'received', 'refunded'].includes(r.status) || (r.status === 'exchanged' && !r.inShopify)) && (
                         <div className="ret-actions">
                             {/* Only where it goes somewhere, and labelled with
                                 where. It was offered at every step, and a pickup
@@ -240,30 +232,6 @@ const AdminReturns = ({ token }) => {
                             )}
 
                             {r.status === 'approved' && (
-                                <>
-                                    <input
-                                        className="ret-note"
-                                        placeholder="CARRIER"
-                                        value={carriers[r.id] || ''}
-                                        onChange={(e) => setCarriers((p) => ({ ...p, [r.id]: e.target.value }))}
-                                    />
-                                    <input
-                                        className="ret-note"
-                                        placeholder="TRACKING NUMBER"
-                                        value={awbs[r.id] || ''}
-                                        onChange={(e) => setAwbs((p) => ({ ...p, [r.id]: e.target.value }))}
-                                    />
-                                    <button
-                                        className="ret-btn ret-btn--ghost"
-                                        disabled={busyId === r.id || (!carriers[r.id] && !awbs[r.id])}
-                                        onClick={() => act(r.id, 'in_transit', { carrier: carriers[r.id] || '', awb: awbs[r.id] || '' })}
-                                    >
-                                        ON ITS WAY BACK
-                                    </button>
-                                </>
-                            )}
-
-                            {(r.status === 'approved' || r.status === 'in_transit') && (
                                 <button className="ret-btn" disabled={busyId === r.id} onClick={() => act(r.id, 'received')}>
                                     MARK RECEIVED
                                 </button>
@@ -282,9 +250,6 @@ const AdminReturns = ({ token }) => {
                                             + 'The customer is emailed that it was not accepted and is being sent back. '
                                             + 'No refund is issued. Put the reason in the note first.'
                                         )) return;
-                                        // No tracking number: the one held here is for the
-                                        // parcel's journey to us, and the email gave it
-                                        // to the customer as the way back to them.
                                         act(r.id, 'inspection_failed');
                                     }}
                                 >
