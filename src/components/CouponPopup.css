@@ -1,0 +1,113 @@
+/* On top of .morbei-modal in ui/Modal.css. */
+.coupon-popup {
+    position: relative;
+    max-height: min(560px, 100%);
+    overflow-y: auto;
+    box-sizing: border-box;
+    text-align: left;
+    outline: none;
+}
+
+.coupon-popup .morbei-modal-title { text-align: center; }
+
+.coupon-close {
+    position: absolute;
+    top: 0.6rem;
+    right: 0.6rem;
+    padding: 0.8rem;
+    background: none;
+    border: none;
+    color: #fff;
+    cursor: pointer;
+    line-height: 0;
+}
+
+.coupon-form {
+    display: flex;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.45);
+    margin-bottom: 1.2rem;
+}
+
+.coupon-form input {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    outline: none;
+    color: #fff;
+    font-family: inherit;
+    /* Below 16px an iPhone zooms the page in when the box is tapped. */
+    font-size: 16px;
+    letter-spacing: 0.08em;
+    padding: 0.5rem 0;
+}
+
+.coupon-form input::placeholder {
+    color: rgba(255, 255, 255, 0.55);
+    font-size: 11px;
+    letter-spacing: 0.15em;
+}
+
+.coupon-form:focus-within { border-bottom-color: #fff; }
+
+.coupon-form button,
+.coupon-use {
+    background: none;
+    border: none;
+    color: #fff;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.12em;
+    cursor: pointer;
+    padding: 0.7rem 0 0.7rem 1rem;
+    flex-shrink: 0;
+}
+
+.coupon-form button:disabled,
+.coupon-use:disabled { opacity: 0.4; cursor: default; }
+
+.coupon-error,
+.coupon-note {
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    line-height: 1.6;
+    margin: 0 0 1.2rem;
+}
+.coupon-error { color: #ff6b6b; text-transform: none; }
+.coupon-note { color: rgba(255, 255, 255, 0.7); }
+
+.coupon-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+}
+
+.coupon {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    padding: 0.9rem 1rem;
+}
+
+.coupon-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    line-height: 1.7;
+}
+.coupon-text strong { font-size: 12px; letter-spacing: 0.12em; overflow-wrap: anywhere; }
+.coupon-terms { color: rgba(255, 255, 255, 0.65); }
+.coupon-saves { font-weight: 500; }
+
+/* Greyed out, except for the line that says what it needs. */
+.coupon--off { border-color: rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.04); }
+.coupon--off .coupon-text > :not(.coupon-reason) { color: rgba(255, 255, 255, 0.4); }
+.coupon-reason { color: rgba(255, 255, 255, 0.8); }

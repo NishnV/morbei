@@ -54,11 +54,11 @@ const USED = `status <> 'cancelled' AND NOT is_test AND replacement_for_order_id
  * twice. `userId` is null for a guest who has not given an address yet; the
  * per-customer rules are then left to the order, which asks again.
  *
- * @returns {{row, discountPaise}|{error}} error is written for the customer.
+ * @returns {{row, discountPaise}|{error, why}} error is written for the customer.
  */
 export async function checkCode({ code, itemsPaise, userId = null, query = run, lock = false }) {
     const wanted = normalizeCode(code);
-    const unknown = { error: 'That code is not valid.' };
+    const unknown = { error: 'That code is not valid.', why: 'unknown' };
     if (!CODE_RE.test(wanted)) return unknown;
 
     const row = (await query(
@@ -67,10 +67,10 @@ export async function checkCode({ code, itemsPaise, userId = null, query = run, 
     // One answer for "no such code" and "switched off": a stranger trying
     // words has nothing to learn from the difference.
     if (!row || !row.active) return unknown;
-    if (row.ends_at && new Date(row.ends_at) < new Date()) return { error: 'That code has expired.' };
+    if (row.ends_at && new Date(row.ends_at) < new Date()) return { error: 'That code has expired.', why: 'expired' };
 
     if (itemsPaise < Number(row.min_order_paise)) {
-        return { error: `That code is for orders of ${rupees(row.min_order_paise)} or more.` };
+        return { error: `That code is for orders of ${rupees(row.min_order_paise)} or more.`, why: 'minimum' };
     }
 
     if (row.max_uses) {
@@ -88,25 +88,52 @@ export async function checkCode({ code, itemsPaise, userId = null, query = run, 
                                         AND later.discount_code = orders.discount_code AND later.id > orders.id)))`,
             [wanted, userId]
         )).rows[0];
-        if (n >= row.max_uses) return { error: 'That code has been fully used.' };
+        if (n >= row.max_uses) return { error: 'That code has been fully used.', why: 'gone' };
     }
 
     if (userId && row.once_per_customer) {
         const used = (await query(
             `SELECT 1 FROM orders WHERE discount_code = $1 AND user_id = $2 AND ${USED} LIMIT 1`, [wanted, userId]
         )).rows[0];
-        if (used) return { error: 'You have already used that code.' };
+        if (used) return { error: 'You have already used that code.', why: 'used' };
     }
     if (userId && row.first_order_only) {
         const before = (await query(
             `SELECT 1 FROM orders WHERE user_id = $1 AND ${USED} LIMIT 1`, [userId]
         )).rows[0];
-        if (before) return { error: 'That code is for a first order only.' };
+        if (before) return { error: 'That code is for a first order only.', why: 'first' };
     }
 
     const discountPaise = amountOff(row, itemsPaise);
-    if (discountPaise <= 0) return { error: 'That code does not take anything off this order.' };
+    if (discountPaise <= 0) return { error: 'That code does not take anything off this order.', why: 'nothing' };
     return { row, discountPaise };
+}
+
+/**
+ * The codes the shopping bag lists, the ones this customer can use on this
+ * bag first. The others come with the reason. A code that has run out for
+ * everybody is not an offer, so it is left out.
+ */
+export async function codesForBag({ itemsPaise, userId = null }) {
+    const rows = await all(
+        `SELECT * FROM discount_codes WHERE active AND show_in_bag AND (ends_at IS NULL OR ends_at > now())
+          ORDER BY created_at DESC LIMIT 20`
+    );
+    const codes = [];
+    for (const row of rows) {
+        const found = await checkCode({ code: row.code, itemsPaise, userId });
+        if (['unknown', 'expired', 'gone'].includes(found.why)) continue;
+        codes.push({
+            code: row.code,
+            label: labelOf(row),
+            terms: termsOf(row),
+            endsAt: row.ends_at,
+            eligible: !found.error,
+            reason: found.why === 'minimum' ? `Add ${rupees(Number(row.min_order_paise) - itemsPaise)} more to use this code.` : found.error || '',
+            discountRupees: (found.discountPaise || 0) / 100,
+        });
+    }
+    return codes.sort((a, b) => b.eligible - a.eligible || b.discountRupees - a.discountRupees);
 }
 
 /* ─────────── Offers made in emails ─────────── */
@@ -170,6 +197,7 @@ const publicCode = (r) => ({
     oncePerCustomer: r.once_per_customer,
     firstOrderOnly: r.first_order_only,
     inWelcomeEmail: r.in_welcome_email,
+    showInBag: r.show_in_bag,
     createdAt: r.created_at,
     uses: r.uses,
     givenPaise: Number(r.given_paise || 0),
@@ -216,10 +244,10 @@ export async function createCode(b = {}) {
     try {
         const row = (await run(
             `INSERT INTO discount_codes (code, kind, value, min_order_paise, max_discount_paise, ends_at,
-                                         max_uses, once_per_customer, first_order_only)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+                                         max_uses, once_per_customer, first_order_only, show_in_bag)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
             [code, kind, kind === 'amount' ? value * 100 : value, min * 100, cap === null ? null : cap * 100, endsAt,
-                maxUses, b.oncePerCustomer !== false, b.firstOrderOnly === true]
+                maxUses, b.oncePerCustomer !== false, b.firstOrderOnly === true, b.showInBag !== false]
         )).rows[0];
         return { id: row.id };
     } catch (err) {
@@ -228,13 +256,14 @@ export async function createCode(b = {}) {
     }
 }
 
-/** On or off, and whether the welcome email offers it. What it is worth never changes. */
-export async function updateCode(id, { active, inWelcomeEmail }) {
+/** On or off, and whether the welcome email and the bag offer it. What it is worth never changes. */
+export async function updateCode(id, { active, inWelcomeEmail, showInBag }) {
     if (inWelcomeEmail === true) {
         await run(`UPDATE discount_codes SET in_welcome_email = (id = $1)`, [id]);
     } else if (inWelcomeEmail === false) {
         await run('UPDATE discount_codes SET in_welcome_email = false WHERE id = $1', [id]);
     }
+    if (typeof showInBag === 'boolean') await run('UPDATE discount_codes SET show_in_bag = $2 WHERE id = $1', [id, showInBag]);
     if (typeof active === 'boolean') await run('UPDATE discount_codes SET active = $2 WHERE id = $1', [id, active]);
 }
 

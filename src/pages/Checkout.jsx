@@ -11,6 +11,7 @@ import {
 import { rememberPendingOrder } from '../lib/pendingOrder';
 import { SHIPPABLE_COUNTRIES, getStatesForCountry } from '../data/countries';
 import { refreshCatalogue } from '../lib/catalogue';
+import { useDiscountCode } from '../hooks/useDiscountCode';
 import { DELIVERY_OPTIONS, getDeliveryOption, deliveryWindow, deliveryDates } from '../data/delivery';
 import './Checkout.css';
 import '../styles/verify.css';
@@ -182,13 +183,13 @@ const Checkout = () => {
     const [deliveryMethod, setDeliveryMethod] = useState('standard');
     const [paying, setPaying] = useState(false);
 
-    // A discount code: what was typed, and what the server said it takes off
-    // this bag. The figure is always the server's; create-order works it out
-    // again, and the total check in handlePayment catches any difference.
+    // A discount code, from the bag or typed here. What it takes off is always
+    // the server's figure; create-order works it out again, and the total
+    // check in handlePayment catches any difference.
     const [codeInput, setCodeInput] = useState('');
-    const [discount, setDiscount] = useState(null);   // { code, label, discountRupees, bag }
-    const [codeError, setCodeError] = useState('');
-    const [codeBusy, setCodeBusy] = useState(false);
+    const {
+        applied, error: codeError, busy: codeBusy, apply, remove: removeCode, clearError: clearCodeError,
+    } = useDiscountCode(lines);
     const [validationError, setValidationError] = useState('');
     const [paymentError, setPaymentError] = useState('');
     // True while we're waiting on the webhook after a failed verification.
@@ -439,30 +440,9 @@ const Checkout = () => {
         }
     };
 
-    // The bag the code was worked out for. If it changes, so does the answer.
-    const bagKey = lines.map((l) => `${l.merchandise?.id}x${l.quantity}`).join('|');
-    const applied = discount && discount.bag === bagKey ? discount : null;
-
     const applyCode = async (raw) => {
-        const code = String(raw || '').trim();
-        if (!code || codeBusy) return;
-        setCodeBusy(true);
-        setCodeError('');
-        try {
-            const r = await paymentAPI.checkDiscount(code, lines.map((l) => ({
-                variantId: l.merchandise?.id, quantity: l.quantity,
-            })));
-            setDiscount({ ...r, bag: bagKey });
-            setCodeInput('');
-        } catch (err) {
-            setDiscount(null);
-            setCodeError(err.message || 'We could not check that code. Please try again.');
-        } finally {
-            setCodeBusy(false);
-        }
+        if (!codeBusy && await apply(raw)) setCodeInput('');
     };
-
-    const removeCode = () => { setDiscount(null); setCodeError(''); };
 
     const handlePayment = async () => {
         // Last line of defense — the payment step can be deep-linked, so never
@@ -673,8 +653,7 @@ const Checkout = () => {
                 // Refused now that the server knows who is paying: used
                 // before, say, or not a first order. The code comes off, the
                 // full price shows, and pressing PAY again is their choice.
-                setDiscount(null);
-                setCodeError(`${err.message} It has been removed and your total updated.`);
+                removeCode(`${err.message} It has been removed and your total updated.`);
             } else {
                 setPaymentError(err.message || 'SOMETHING WENT WRONG. PLEASE TRY AGAIN.');
             }
@@ -935,7 +914,7 @@ const Checkout = () => {
                                                             <div>
                                                                 <dt>
                                                                     DISCOUNT ({applied.code})
-                                                                    <button type="button" className="pay-code-remove" onClick={removeCode} disabled={paying}>REMOVE</button>
+                                                                    <button type="button" className="pay-code-remove" onClick={() => removeCode()} disabled={paying}>REMOVE</button>
                                                                 </dt>
                                                                 <dd>− {formatPrice(money(discountRupees))}</dd>
                                                             </div>
@@ -958,7 +937,7 @@ const Checkout = () => {
                                                                 id="co-discount"
                                                                 className="checkout-input-v3"
                                                                 value={codeInput}
-                                                                onChange={(e) => { setCodeInput(e.target.value.toUpperCase()); setCodeError(''); }}
+                                                                onChange={(e) => { setCodeInput(e.target.value.toUpperCase()); if (codeError) clearCodeError(); }}
                                                                 onKeyDown={(e) => { if (e.key === 'Enter') applyCode(codeInput); }}
                                                                 placeholder="DISCOUNT CODE"
                                                                 autoComplete="off"
@@ -981,7 +960,8 @@ const Checkout = () => {
                                                     <button
                                                         className="razorpay-pay-btn"
                                                         onClick={handlePayment}
-                                                        disabled={paying}
+                                                        // Not before a code from the bag has been worked out.
+                                                        disabled={paying || codeBusy}
                                                     >
                                                         {paying ? (
                                                             <span>{confirming ? 'CONFIRMING YOUR ORDER...' : 'PROCESSING...'}</span>

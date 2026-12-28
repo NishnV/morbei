@@ -492,6 +492,8 @@ export async function initDB() {
             active BOOLEAN NOT NULL DEFAULT true,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
+        -- Whether the shopping bag lists it. A code meant for a few people is hidden there.
+        ALTER TABLE discount_codes ADD COLUMN IF NOT EXISTS show_in_bag BOOLEAN NOT NULL DEFAULT true;
 
         -- When our own welcome email went out, and the claim that stops it
         -- going twice.

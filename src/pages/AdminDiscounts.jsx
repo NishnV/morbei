@@ -11,7 +11,7 @@ import { adminAPI } from '../lib/api';
 
 const EMPTY = {
     code: '', kind: 'percent', value: '', minOrder: '', maxDiscount: '', endsOn: '', maxUses: '',
-    oncePerCustomer: true, firstOrderOnly: false,
+    oncePerCustomer: true, firstOrderOnly: false, showInBag: true,
 };
 
 const rs = (paise) => `RS. ${Math.round(paise / 100).toLocaleString('en-IN')}`;
@@ -102,10 +102,14 @@ const AdminDiscounts = ({ token }) => {
                 <div className="disc-checks">
                     <label><input type="checkbox" checked={form.oncePerCustomer} onChange={set('oncePerCustomer')} /> ONCE PER CUSTOMER</label>
                     <label><input type="checkbox" checked={form.firstOrderOnly} onChange={set('firstOrderOnly')} /> FIRST ORDER ONLY</label>
+                    <label><input type="checkbox" checked={form.showInBag} onChange={set('showInBag')} /> SHOW IN THE SHOPPING BAG</label>
                 </div>
                 <button className="ret-btn" type="submit" disabled={busy}>CREATE CODE</button>
             </form>
-            <p className="dash-note">Comes off the items, not the delivery charge. One code per order.</p>
+            <p className="dash-note">
+                Comes off the items, not the delivery charge. One code per order. Everyone can see a code shown in the
+                shopping bag, so hide one that is only for some people. It still works when typed.
+            </p>
 
             <h2 className="dash-subtitle">CODES</h2>
             {codes?.length === 0 && <p className="dash-note">NONE YET.</p>}
@@ -127,12 +131,17 @@ const AdminDiscounts = ({ token }) => {
                             <div><dt>RULES</dt><dd>{[
                                 c.terms, c.oncePerCustomer && 'once per customer', c.firstOrderOnly && 'first order only',
                             ].filter(Boolean).join(' · ').toUpperCase() || 'NONE'}</dd></div>
+                            <div><dt>SHOPPING BAG</dt><dd>{!c.showInBag ? 'HIDDEN' : state[0] === 'ON' ? 'SHOWN THERE' : 'NOT WHILE ' + state[0]}</dd></div>
                             <div><dt>WELCOME EMAIL</dt><dd>{c.inWelcomeEmail ? 'OFFERED THERE' : 'NO'}</dd></div>
                         </dl>
                         <div className="ret-actions">
                             <button className="ret-btn ret-btn--ghost" disabled={busy}
                                 onClick={() => act(() => adminAPI.discounts.update(token, c.id, { active: !c.active }))}>
                                 {c.active ? 'SWITCH OFF' : 'SWITCH ON'}
+                            </button>
+                            <button className="ret-btn ret-btn--ghost" disabled={busy}
+                                onClick={() => act(() => adminAPI.discounts.update(token, c.id, { showInBag: !c.showInBag }))}>
+                                {c.showInBag ? 'HIDE FROM BAG' : 'SHOW IN BAG'}
                             </button>
                             <button className="ret-btn ret-btn--ghost" disabled={busy}
                                 onClick={() => {

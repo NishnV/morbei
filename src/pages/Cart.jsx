@@ -6,6 +6,8 @@ import { parseShopifyId } from '../utils/parseShopifyId';
 import { Link } from 'react-router-dom';
 import './Cart.css';
 import { shopifyImage, shopifySrcSet } from '../utils/shopifyImage';
+import { useDiscountCode } from '../hooks/useDiscountCode';
+import CouponPopup from '../components/CouponPopup';
 
 const Cart = () => {
     const { toggleWishlist, isInWishlist } = useShop();
@@ -13,6 +15,12 @@ const Cart = () => {
 
     const lines = cart?.lines || [];
     const cost = cart?.cost;
+
+    const coupon = useDiscountCode(lines);
+    const { applied } = coupon;
+    const [couponsOpen, setCouponsOpen] = useState(false);
+    const openCoupons = () => { coupon.clearError(); setCouponsOpen(true); };
+    const rupees = (n) => formatPrice({ ...cost?.totalAmount, amount: String(n) });
 
     const gridRef = React.useRef(null);
     const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -164,6 +172,15 @@ const Cart = () => {
                             <span>SUBTOTAL</span>
                             <span>{cost?.subtotalAmount ? formatPrice(cost.subtotalAmount) : '—'}</span>
                         </div>
+                        {applied && (
+                            <div className="cart-summary-row">
+                                <span>
+                                    COUPON ({applied.code})
+                                    <button type="button" className="cart-coupon-remove" onClick={() => coupon.remove()}>REMOVE</button>
+                                </span>
+                                <span>− {rupees(applied.discountRupees)}</span>
+                            </div>
+                        )}
                         <div className="cart-summary-row">
                             <span>SHIPPING  (Standard)</span>
                             <span>FREE</span>
@@ -175,13 +192,18 @@ const Cart = () => {
                     </div>
                     <div className="cart-summary-total">
                         <span>TOTAL</span>
-                        <span>{cost?.totalAmount ? formatPrice(cost.totalAmount) : '—'}</span>
+                        <span>{cost?.totalAmount && !coupon.busy ? rupees(Number(cost.totalAmount.amount) - (applied?.discountRupees || 0)) : '—'}</span>
                     </div>
+                    {coupon.error && !couponsOpen && <p className="cart-coupon-error" role="alert">{coupon.error}</p>}
                     <div className="cart-checkout-row">
+                        <button type="button" className="cart-coupon-btn" onClick={openCoupons} aria-haspopup="dialog">
+                            {applied ? '*CHANGE COUPON CODE' : '*ADD A COUPON CODE'}
+                        </button>
                         <Link to="/checkout" className="cart-checkout-btn">CHECKOUT</Link>
                     </div>
                 </div>
             </div>
+            {couponsOpen && <CouponPopup lines={lines} coupon={coupon} onClose={() => setCouponsOpen(false)} />}
         </div>
     );
 };

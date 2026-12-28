@@ -6,7 +6,7 @@ import {
 import { getVariant, gidToNumeric } from '../services/shopify-admin.js';
 import { fulfillPaidOrder } from '../services/fulfillment.js';
 import { SHIPPING_COST_RUPEES, itemsPaiseOf } from '../services/order-money.js';
-import { checkCode, labelOf } from '../services/discount.js';
+import { checkCode, codesForBag, labelOf } from '../services/discount.js';
 import { notifySlackError } from '../services/slack.js';
 import { noticeLive } from '../services/catalogue.js';
 import { checkBag, holdStock, releaseHold, lockMode, ownStock, isShopifyKey, HOLD_MINUTES } from '../services/stock.js';
@@ -189,8 +189,30 @@ function refuseUnavailable(checked) {
     );
 }
 
+/** What this bag's items cost, at the prices checkout charges. */
+async function bagPaise(lines) {
+    if (!Array.isArray(lines) || lines.length === 0 || lines.length > MAX_CART_LINES) {
+        throw Object.assign(new Error('Your bag is empty.'), { statusCode: 400 });
+    }
+    lines.forEach(checkLine);
+    const checked = await ownStock() ? await checkBag(pool, lines) : await checkInShopify(lines);
+    return itemsPaiseOf(checked.map((c) => c.priced));
+}
+
+/** The codes the bag offers, each with whether it can be used on what is in it. */
+router.post('/coupons', optionalAuthenticate, async (req, res) => {
+    try {
+        res.json({ codes: await codesForBag({ itemsPaise: await bagPaise(req.body?.cartLines), userId: req.user?.id || null }) });
+    } catch (err) {
+        if (!err.statusCode) console.error('coupon list failed:', err.message);
+        res.status(err.statusCode || 502).json({
+            error: err.statusCode ? err.message : 'We could not load the coupons. Please try again.',
+        });
+    }
+});
+
 /**
- * What a code would take off this bag, for the checkout page to show.
+ * What a code would take off this bag, for the bag and checkout to show.
  *
  * Works signed out, because a guest has no session until they pay. Prices
  * are the ones checkout charges. Nothing is reserved and nothing is promised:
@@ -198,16 +220,8 @@ function refuseUnavailable(checked) {
  */
 router.post('/discount', optionalAuthenticate, async (req, res) => {
     try {
-        const lines = req.body?.cartLines;
-        if (!Array.isArray(lines) || lines.length === 0 || lines.length > MAX_CART_LINES) {
-            return res.status(400).json({ error: 'Your bag is empty.' });
-        }
-        lines.forEach(checkLine);
-        const priced = await ownStock()
-            ? (await checkBag(pool, lines)).map((c) => c.priced)
-            : (await checkInShopify(lines)).map((c) => c.priced);
         const found = await checkCode({
-            code: req.body.code, itemsPaise: itemsPaiseOf(priced), userId: req.user?.id || null,
+            code: req.body?.code, itemsPaise: await bagPaise(req.body?.cartLines), userId: req.user?.id || null,
         });
         if (found.error) return res.status(400).json({ error: found.error });
         res.json({ code: found.row.code, label: labelOf(found.row), discountRupees: found.discountPaise / 100 });

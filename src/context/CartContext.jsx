@@ -13,6 +13,7 @@ import React, { createContext, useState, useEffect, useCallback, useRef } from '
 import { useCustomer } from '../hooks/useCustomer';
 import { handleUserErrors } from '../lib/shopify';
 import { shopFetch, forgetBag, onCatalogue } from '../lib/catalogue';
+import { forgetDiscountCode } from '../hooks/useDiscountCode';
 import {
   CART_CREATE_MUTATION,
   CART_LINES_ADD_MUTATION,
@@ -338,6 +339,7 @@ export function CartProvider({ children }) {
   const clearCart = useCallback(() => {
     localStorage.removeItem(CART_ID_KEY);
     forgetBag();
+    forgetDiscountCode();
     cartIdRef.current = null;
     setCart(null);
   }, []);
