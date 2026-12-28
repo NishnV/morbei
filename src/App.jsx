@@ -51,6 +51,7 @@ const Unsubscribe = lazy(() => import('./pages/Unsubscribe'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 import ErrorBoundary from './components/ErrorBoundary';
 import ConsentBanner from './components/ConsentBanner';
+import SignUpPopup from './components/SignUpPopup';
 import { useCustomer } from './hooks/useCustomer';
 import { hasRecoverableSession } from './lib/api';
 import { useCart } from './hooks/useCart';
@@ -264,6 +265,7 @@ const AppContent = () => {
       {/* Outside the route switch and the footer's exclusions: the question
           has to be asked wherever a visitor lands, including the pages that
           hide the footer. It renders nothing once answered. */}
+      {!location.pathname.startsWith('/dashboard') && <SignUpPopup />}
       {!location.pathname.startsWith('/dashboard') && <ConsentBanner />}
       </div>
     </>

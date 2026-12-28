@@ -68,8 +68,11 @@ const Profile = () => {
         ordersAPI.list().then(setOrders).catch(() => setOrders([]));
     }, [customer]);
 
-    const [view, setView] = useState(() => (location.state?.from ? 'login' : 'signup')); // login | signup | recover
-    const [form, setForm] = useState({ name: '', email: '', password: '', phone: '', notify: false });
+    // From the sign-up popup: the email typed there, whose small print has
+    // already had them agree to hear from us.
+    const popupEmail = location.state?.signUpEmail || '';
+    const [view, setView] = useState(() => (location.state?.from && !popupEmail ? 'login' : 'signup')); // login | signup | recover
+    const [form, setForm] = useState({ name: '', email: popupEmail, password: '', phone: '', notify: Boolean(popupEmail) });
     const [message, setMessage] = useState('');
     const [addrForm, setAddrForm] = useState({ firstName: '', lastName: '', address1: '', address2: '', city: '', province: '', zip: '', country: 'India', phone: '' });
     const [addrMessage, setAddrMessage] = useState('');

@@ -333,6 +333,8 @@ export const paymentAPI = {
     // { code, label, discountRupees }, or a 400 saying why not.
     checkDiscount: (code, cartLines) =>
         apiFetch('/payment/discount', { method: 'POST', body: JSON.stringify({ code, cartLines }) }),
+    // What the sign-up popup promises: { offer: { code, amount, terms } or null }.
+    firstOrderOffer: () => apiFetch('/payment/first-order-offer'),
     // The codes on offer, each with whether this bag can use it: { codes }.
     coupons: (cartLines) => apiFetch('/payment/coupons', { method: 'POST', body: JSON.stringify({ cartLines }) }),
     verify: (body) => apiFetch('/payment/verify', { method: 'POST', body: JSON.stringify(body) }),

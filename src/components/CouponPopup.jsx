@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { paymentAPI } from '../lib/api';
 import { linesForServer } from '../hooks/useDiscountCode';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import './ui/Modal.css';
 import './CouponPopup.css';
 
@@ -18,7 +19,6 @@ const CouponPopup = ({ lines, coupon, onClose }) => {
     const [codes, setCodes] = useState(null);
     const [failed, setFailed] = useState('');
     const [typed, setTyped] = useState('');
-    const boxRef = useRef(null);
 
     const bag = JSON.stringify(linesForServer(lines));
     useEffect(() => {
@@ -30,28 +30,14 @@ const CouponPopup = ({ lines, coupon, onClose }) => {
         return () => { gone = true; };
     }, [bag]);
 
-    // The keyboard goes into the popup, and back to the button afterwards.
-    useEffect(() => {
-        const before = document.activeElement;
-        boxRef.current?.focus();
-        return () => before?.focus?.();
-    }, []);
-
-    const onKeyDown = (e) => {
-        if (e.key === 'Escape') { onClose(); return; }
-        if (e.key !== 'Tab') return;
-        const stops = [...boxRef.current.querySelectorAll('button:not(:disabled), input:not(:disabled)')];
-        const [first, last] = [stops[0], stops[stops.length - 1]];
-        if (e.shiftKey && [first, boxRef.current].includes(document.activeElement)) { e.preventDefault(); last.focus(); }
-        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-    };
+    const dialog = useDialogFocus(onClose);
 
     const use = async (code) => { if (await apply(code)) onClose(); };
 
     return (
         <div className="morbei-modal-backdrop" onClick={onClose}>
             <div className="morbei-modal coupon-popup" role="dialog" aria-modal="true" aria-labelledby="coupon-title"
-                tabIndex={-1} ref={boxRef} onKeyDown={onKeyDown} onClick={(e) => e.stopPropagation()}>
+                tabIndex={-1} {...dialog} onClick={(e) => e.stopPropagation()}>
                 <button type="button" className="coupon-close" onClick={onClose} aria-label="Close">
                     <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round">
                         <line x1="2" y1="2" x2="18" y2="18" />

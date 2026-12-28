@@ -1,0 +1,150 @@
+/* Figma: POPUP, 585 by 526 in the middle of a 1440 by 900 page. */
+.signup-popup-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 3000;
+    box-sizing: border-box;
+    display: flex;
+    background: rgba(0, 0, 0, 0.6);
+    padding: 24px 24px max(24px, env(safe-area-inset-bottom));
+    overflow-y: auto;
+}
+
+.signup-popup {
+    position: relative;
+    box-sizing: border-box;
+    /* auto margins centre it, and unlike align-items let a short screen scroll to its top */
+    margin: auto;
+    width: 585px;
+    max-width: 100%;
+    min-height: 526px;
+    display: flex;
+    flex-direction: column;
+    background: #000;
+    color: #fff;
+    padding: 60px 60px 32px;
+    text-align: center;
+    text-transform: uppercase;
+    outline: none;
+}
+
+.signup-popup-close {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    padding: 12px;
+    background: none;
+    border: none;
+    color: #fff;
+    cursor: pointer;
+    line-height: 0;
+}
+
+.signup-popup-main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+}
+
+.signup-popup h2 {
+    font-family: 'Castoro Titling', Avenir, sans-serif;
+    font-size: 16px;
+    font-weight: 400;
+    letter-spacing: 0.16em;
+    line-height: 1.5;
+    margin: 0;
+}
+
+.signup-popup-main p {
+    font-size: 9px;
+    letter-spacing: 0.12em;
+    line-height: 1.6;
+    margin: 9px 0 0;
+}
+
+.signup-popup-main .signup-popup-terms { color: rgba(255, 255, 255, 0.65); margin-top: 4px; }
+
+.signup-popup form {
+    display: flex;
+    gap: 6px;
+    width: 100%;
+    max-width: 400px;
+    margin-top: 50px;
+}
+
+.signup-popup input {
+    flex: 1;
+    min-width: 0;
+    box-sizing: border-box;
+    height: 33px;
+    padding: 0 8px;
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    border-radius: 0;
+    outline: none;
+    color: #fff;
+    font-family: inherit;
+    font-size: 12px;
+    letter-spacing: 0.06em;
+}
+
+.signup-popup input:focus { border-color: #fff; }
+
+.signup-popup input::placeholder {
+    color: #fff;
+    opacity: 1;
+    font-size: 9px;
+    letter-spacing: 0.12em;
+}
+
+.signup-popup form button {
+    width: 113px;
+    flex-shrink: 0;
+    height: 33px;
+    padding: 0;
+    background: #fff;
+    border: none;
+    border-radius: 0;
+    color: #000;
+    font-family: inherit;
+    font-size: 9px;
+    letter-spacing: 0.12em;
+    cursor: pointer;
+}
+
+.signup-popup-legal {
+    max-width: 450px;
+    margin: 24px auto 0;
+    font-size: 8px;
+    letter-spacing: 0.12em;
+    line-height: 1.6;
+    color: rgba(255, 255, 255, 0.55);
+}
+
+.signup-popup-legal a { color: rgba(255, 255, 255, 0.85); }
+
+@media (--mobile) {
+    .signup-popup { min-height: 440px; padding: 52px 24px 24px; }
+    .signup-popup form { margin-top: 36px; }
+    .signup-popup input, .signup-popup form button { height: 40px; }
+    /* Below 16px an iPhone zooms the page in when the box is tapped. */
+    .signup-popup input { font-size: 16px; }
+    .signup-popup form button { width: 92px; }
+}
+
+@media (--phone) {
+    .signup-popup { min-height: 380px; }
+    /* Clear of the consent question, which stands on top at the foot of the page. */
+    .signup-popup-backdrop:has(~ .consent-banner) { padding-bottom: 260px; }
+}
+
+@media (--any-touch-landscape) {
+    .signup-popup input { font-size: 16px; }
+}
+
+@media (--landscape-short) {
+    .signup-popup { min-height: 0; }
+    .signup-popup form { margin-top: 24px; }
+}

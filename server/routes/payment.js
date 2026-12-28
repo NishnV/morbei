@@ -6,7 +6,7 @@ import {
 import { getVariant, gidToNumeric } from '../services/shopify-admin.js';
 import { fulfillPaidOrder } from '../services/fulfillment.js';
 import { SHIPPING_COST_RUPEES, itemsPaiseOf } from '../services/order-money.js';
-import { checkCode, codesForBag, labelOf } from '../services/discount.js';
+import { checkCode, codesForBag, firstOrderOffer, labelOf } from '../services/discount.js';
 import { notifySlackError } from '../services/slack.js';
 import { noticeLive } from '../services/catalogue.js';
 import { checkBag, holdStock, releaseHold, lockMode, ownStock, isShopifyKey, HOLD_MINUTES } from '../services/stock.js';
@@ -198,6 +198,16 @@ async function bagPaise(lines) {
     const checked = await ownStock() ? await checkBag(pool, lines) : await checkInShopify(lines);
     return itemsPaiseOf(checked.map((c) => c.priced));
 }
+
+/** What the sign-up popup offers a new visitor: { offer }, null when there is nothing to offer. */
+router.get('/first-order-offer', async (_req, res) => {
+    try {
+        res.json({ offer: await firstOrderOffer() });
+    } catch (err) {
+        console.error('first order offer failed:', err.message);
+        res.status(500).json({ error: 'Something went wrong. Please try again.' });
+    }
+});
 
 /** The codes the bag offers, each with whether it can be used on what is in it. */
 router.post('/coupons', optionalAuthenticate, async (req, res) => {

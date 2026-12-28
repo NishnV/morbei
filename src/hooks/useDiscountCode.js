@@ -21,6 +21,8 @@ const keep = (code) => {
     } catch { /* storage blocked: it lasts as long as the page */ }
 };
 export const forgetDiscountCode = () => keep('');
+/** Put a code on the bag for later, unless the customer has chosen one. */
+export const offerDiscountCode = (code) => { if (!read()) keep(code); };
 
 export const linesForServer = (lines) => lines.map((l) => ({ variantId: l.merchandise?.id, quantity: l.quantity }));
 

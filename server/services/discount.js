@@ -18,10 +18,11 @@ export const normalizeCode = (raw) => String(raw || '').trim().toUpperCase();
 
 const rupees = (paise) => `Rs. ${Math.round(Number(paise) / 100).toLocaleString('en-IN')}`;
 
+const amountText = (row) => (row.kind === 'percent' ? `${row.value}% off` : `${rupees(row.value)} off`);
+
 /** "10% off", "Rs. 500 off". What the code does, in the words an email uses. */
 export function labelOf(row) {
-    const what = row.kind === 'percent' ? `${row.value}% off` : `${rupees(row.value)} off`;
-    return row.first_order_only ? `${what} your first order` : what;
+    return row.first_order_only ? `${amountText(row)} your first order` : amountText(row);
 }
 
 /** The small print, or ''. Said wherever the code is offered. */
@@ -164,6 +165,23 @@ export async function welcomeOffer() {
         console.error('welcome offer lookup failed:', err.message);
         return null;
     }
+}
+
+/**
+ * What the sign-up popup may promise a new visitor: { code, amount, terms },
+ * or null. A first-order code that is on and that the bag lists, since this
+ * tells everybody about it.
+ */
+export async function firstOrderOffer() {
+    const rows = await all(
+        `SELECT * FROM discount_codes WHERE active AND show_in_bag AND first_order_only
+            AND (ends_at IS NULL OR ends_at > now()) ORDER BY created_at DESC LIMIT 5`
+    );
+    for (const row of rows) {
+        if ((await usesLeft(row)) === 0) continue;
+        return { code: row.code, amount: amountText(row), terms: termsOf(row) };
+    }
+    return null;
 }
 
 /** A code described for a newsletter, or why it cannot be sent. */
