@@ -4,12 +4,8 @@
  * These were spread across three files and had already drifted: the registered
  * office appeared as "Gerugambakkam, Chennai 600128" in two places and
  * "Kancheepuram, Tamil Nadu 600122" in a third. For an address a customer uses
- * to post a return — or to serve a legal notice — one of those was wrong, and
- * nothing would ever have reconciled them.
- *
- * The backend keeps its own copy in server/services/email.js (RETURN_ADDRESS)
- * because it cannot import from the frontend bundle; the two are called out
- * in each other's comments.
+ * to serve a legal notice, one of those was wrong, and nothing would ever have
+ * reconciled them.
  *
  * NOTE: src/data/terms.json still carries the Kancheepuram version in its
  * prose and has deliberately not been edited here. It is a legal document,
@@ -21,7 +17,7 @@ export const BUSINESS = {
     legalName: 'MORBEI LLP',
     gstin: '33ACHFM2342Q1ZY',
 
-    // Where a customer posts a return, and the address shown on the site.
+    // The address shown on the site.
     registeredOffice: {
         lines: [
             'MORBEI LLP',

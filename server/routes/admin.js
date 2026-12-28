@@ -888,7 +888,7 @@ router.get('/returns', async (req, res) => {
  * decision and a payment.
  */
 router.post('/returns/:id', async (req, res) => {
-    const { action, note, selfShip, awb, restockOnRefund } = req.body || {};
+    const { action, note, awb, restockOnRefund } = req.body || {};
     const id = parseInt(req.params.id, 10);
     if (!Number.isFinite(id)) return res.status(400).json({ error: 'Bad id' });
 
@@ -908,9 +908,6 @@ router.post('/returns/:id', async (req, res) => {
             }
             notifyReturn(action === 'approve' ? 'approved' : 'rejected', row, {
                 note: typeof note === 'string' ? note : '',
-                // Decides which approval the customer reads: post it to us, or
-                // wait for the pickup we are booking.
-                selfShip: Boolean(selfShip),
             });
             return res.json({ id, status: next });
         }

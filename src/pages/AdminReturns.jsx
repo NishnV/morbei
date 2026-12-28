@@ -221,12 +221,8 @@ const AdminReturns = ({ token }) => {
                             )}
                             {r.status === 'requested' && (
                                 <>
-                                    {/* Two approvals, because the customer is told two
-                                        different things: wait for a pickup, or post it to
-                                        the Chennai address. Promising a pickup we are not
-                                        booking is how this went wrong before. */}
-                                    <button className="ret-btn" disabled={busyId === r.id} onClick={() => act(r.id, 'approve', { selfShip: false })}>APPROVE — WE COLLECT</button>
-                                    <button className="ret-btn ret-btn--ghost" disabled={busyId === r.id} onClick={() => act(r.id, 'approve', { selfShip: true })}>APPROVE — THEY POST</button>
+                                    {/* The customer is told that we are booking a pickup. */}
+                                    <button className="ret-btn" disabled={busyId === r.id} onClick={() => act(r.id, 'approve')}>APPROVE</button>
                                     <button className="ret-btn ret-btn--ghost" disabled={busyId === r.id} onClick={() => act(r.id, 'reject')}>REJECT</button>
                                 </>
                             )}

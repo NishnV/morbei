@@ -70,18 +70,6 @@ async function deliverAll(promises, label) {
 
 // The storefront, for links out of an email. CLIENT_URL may hold several
 // origins (CORS takes a list); the first is the canonical one.
-// Must match BUSINESS.registeredOffice in src/data/business.js. The server
-// cannot import from the frontend bundle, so this is the one duplication that
-// remains — kept adjacent in meaning and called out in both files, because an
-// address a customer posts a return to is a bad thing to let drift.
-export const RETURN_ADDRESS = [
-    'MORBEI LLP — Returns',
-    'No. 248, B Block, First Floor, F2',
-    'Vigneshwara Nagar, Gerugambakkam',
-    'Chennai 600128',
-    'Tamil Nadu, India',
-];
-
 const PRODUCTION_SITE = 'https://www.morbei.com';
 
 // Where a link or an image in an email points. CLIENT_URL exists for CORS and
@@ -1410,19 +1398,12 @@ const RETURN_COPY = {
     approved: {
         subject: (n) => `Your return has been approved — order #${n}`,
         heading: 'YOUR RETURN HAS BEEN APPROVED',
-        // Which half a customer gets is the APPROVE — WE COLLECT / THEY POST
-        // choice on the returns card. Pickups are booked by hand, so the
-        // collect half is a promise someone has to keep from the dashboard.
-        status: (d) => (d.selfShip ? 'PLEASE POST IT TO US' : 'WE ARE BOOKING A PICKUP'),
-        next: (d) => (d.selfShip
-            ? 'Keep the item unused and unworn, with its tags and original packaging intact, and post it to the address below. Reply to this email with the courier and tracking number once it is on its way, and we will take it from there.'
-            : 'We are arranging for a courier to collect it from you. Please keep the item unused and unworn, with its tags and original packaging intact, and ready to hand over.')
+        // Pickups are booked by hand, so this is a promise someone has to keep.
+        status: () => 'WE ARE BOOKING A PICKUP',
+        next: (d) => 'We are arranging for a courier to collect it from you. Please keep the item unused and unworn, with its tags and original packaging intact, and ready to hand over.'
             // Typed on the dashboard for the customer — "pickup within 2-5
             // days" — and until now stored there and never sent.
             + (d.note ? `<br><br>${esc(d.note)}` : ''),
-        extra: (d) => (d.selfShip
-            ? hairline(40, 'm-hl-total') + labelledBlock('SEND IT TO', RETURN_ADDRESS.map(esc).join('<br>'))
-            : ''),
     },
     arrived: {
         subject: (n) => `We have your return — order #${n}`,

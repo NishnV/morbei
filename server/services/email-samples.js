@@ -114,8 +114,7 @@ const SAMPLES = [
     { id: 'order-cancelled-unpaid', group: 'Orders', name: 'Order cancelled, nothing charged', run: (s) => cancellation(s, false) },
 
     { id: 'return-received', group: 'Returns', name: 'Return request received', run: returned('received') },
-    { id: 'return-approved-pickup', group: 'Returns', name: 'Return approved, we collect', run: returned('approved', { selfShip: false }) },
-    { id: 'return-approved-post', group: 'Returns', name: 'Return approved, they post it', run: returned('approved', { selfShip: true }) },
+    { id: 'return-approved', group: 'Returns', name: 'Return approved', run: returned('approved') },
     { id: 'return-arrived', group: 'Returns', name: 'Return arrived', run: returned('arrived') },
     {
         id: 'return-refunded', group: 'Returns', name: 'Refund issued',
