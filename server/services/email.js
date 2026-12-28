@@ -271,6 +271,9 @@ const PHONE_CSS = `
   .m-fb-faces { padding:16px 4px 11px 4px !important; }
   .m-face { width:39px !important; height:39px !important; }
   .m-face-td { padding-left:2px !important; padding-right:2px !important; }
+  .m-ff { width:42px !important; height:70px !important; background-size:40px 40px !important; }
+  .m-ff-i { margin-top:48px !important; }
+  .m-ff-c { font-size:16px !important; }
   .m-fb-note { padding-top:7px !important; height:59px !important; font-size:7px !important; line-height:15px !important; }
   .m-fb-submit { padding-top:6px !important; line-height:15px !important; font-size:6px !important; }
   .m-fb-submit-a { font-size:6px !important; }
@@ -832,11 +835,64 @@ ${orderSummaryBlock({ cartLines, order, addr, user })}`,
  * return window is counted from. Saying so here is the only notice a customer
  * gets that the window is open, and when it closes.
  */
+/** Where this server answers from outside, for a form inside an email. */
+const API_URL = (process.env.PUBLIC_API_URL?.trim()
+    || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : 'https://morbei-production.up.railway.app')).replace(/\/$/, '');
+
+/**
+ * The faces and a comment box as a form, answered inside the email.
+ *
+ * Gmail and Apple Mail submit it, and open the page it answers with. Outlook
+ * and Yahoo on iPhone do not, so there is a link to the feedback page too.
+ * For now only the email tester sends it.
+ *
+ * The faces are backgrounds, not <img>: a phone may open a picture that is
+ * tapped. Gmail cannot restyle a chosen one, so the round button under each
+ * stays visible. The box and the button are dark on white, which can be read
+ * whether or not a dark mode turns them round.
+ */
+function feedbackForm(order) {
+    const token = signFeedbackToken(order.id);
+    const face = (n) => `<td align="center" class="gm-skip m-face-td" style="padding:0 4px;">
+                <label class="m-ff" style="display:block;width:64px;height:92px;margin:0 auto;background-image:url('${SITE_URL}/email-face-${n}.png');background-size:58px 58px;background-position:center top;background-repeat:no-repeat;cursor:pointer;">
+                  <input type="radio" name="rating" value="${n}" aria-label="${n} out of 5" class="m-ff-i" style="width:20px;height:20px;margin:68px 0 0 0;">
+                </label>
+              </td>`;
+    return `
+      <tr><td bgcolor="#0a0a0a" class="bg-d c-w m-fb-label" style="background-color:#0a0a0a;padding:23px 24px 0 24px;font-family:${FONT_SANS};font-size:10px;line-height:14px;letter-spacing:0.1em;color:#ffffff;font-style:italic;text-transform:uppercase;">
+        TELL US HOW WE DID
+      </td></tr>
+      <tr><td bgcolor="#0a0a0a" class="bg-d m-fb-box" style="background-color:#0a0a0a;padding:27px 24px 0 24px;">
+        <form action="${esc(API_URL)}/api/feedback/email" method="post" target="_blank" style="margin:0;padding:0;">
+        <input type="hidden" name="t" value="${esc(token)}">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="br" style="border:1px solid #6c6c6c;">
+          <tr><td style="padding:20px 6px 16px 6px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <tr>${[5, 4, 3, 2, 1].map(face).join('')}</tr>
+            </table>
+          </td></tr>
+          <tr><td height="1" bgcolor="#6c6c6c" style="height:1px;font-size:1px;line-height:1px;background-color:#6c6c6c;background-image:linear-gradient(#6c6c6c,#6c6c6c);">&nbsp;</td></tr>
+          <tr><td align="center" class="c-w" style="padding:16px 16px 12px 16px;font-family:${FONT_SANS};font-size:10px;line-height:14px;letter-spacing:0.1em;color:#ffffff;text-transform:uppercase;">TELL US MORE</td></tr>
+          <tr><td align="center" class="gm-skip" style="padding:0 16px 18px 16px;">
+            <textarea name="comment" rows="4" maxlength="2000" aria-label="Tell us more" class="m-ff-c" style="display:block;box-sizing:border-box;width:100%;height:92px;margin:0;padding:10px 12px;border:0;border-radius:0;background-color:#ffffff;color:#111111;font-family:${FONT_SANS};font-size:14px;line-height:20px;"></textarea>
+          </td></tr>
+        </table>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+          <tr><td align="center" class="gm-skip" style="padding:20px 0 0 0;">
+            <input type="submit" value="SUBMIT" style="-webkit-appearance:none;appearance:none;border:0;border-radius:0;background-color:#ffffff;color:#111111;padding:14px 42px;font-family:${FONT_SANS};font-size:11px;line-height:16px;letter-spacing:2px;cursor:pointer;">
+          </td></tr>
+        </table>
+        </form>
+      </td></tr>
+      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:16px 24px 0 24px;font-size:9px;line-height:16px;">
+        <a href="${SITE_URL}/feedback?t=${encodeURIComponent(token)}" class="c-m" style="font-family:${FONT_SANS};font-size:9px;letter-spacing:0.1em;color:#8a8a8a;text-decoration:underline;text-transform:uppercase;">CAN&#39;T SUBMIT? ANSWER HERE</a>
+      </td></tr>`;
+}
+
 /**
  * The five faces from the design, as a row of links.
  *
- * An email cannot collect an answer: no client runs scripts, and a form
- * would have nowhere to post. So each face is a link carrying its own
+ * Each face is a link carrying its own
  * rating, and the click lands on /feedback, which records it and offers the
  * comment box the design shows inside the box here.
  *
@@ -889,7 +945,7 @@ function feedbackBlock(order) {
       </td></tr>`;
 }
 
-export async function sendDeliveryNotice({ order, user, cartLines, returnWindowDays = 7 }) {
+export async function sendDeliveryNotice({ order, user, cartLines, returnWindowDays = 7, form = false }) {
     if (!user?.email) return;
 
     const orderNo = order.shopify_order_number || order.id;
@@ -913,7 +969,7 @@ export async function sendDeliveryNotice({ order, user, cartLines, returnWindowD
             // is still in their hands, then the returns window, then the
             // summary. The rating is the one thing here with a short shelf
             // life, so it goes above the fold.
-            body: `${feedbackBlock(order)}
+            body: `${form ? feedbackForm(order) : feedbackBlock(order)}
       <tr><td align="center" bgcolor="#0a0a0a" class="bg-d m-fb-win" style="background-color:#0a0a0a;padding:66px 24px 0 24px;font-family:${FONT_SANS};font-size:9px;line-height:16px;letter-spacing:0.1em;color:#b3b3b3;font-style:italic;text-transform:uppercase;">
         The return request window for this order is valid for ${Number(returnWindowDays)} days from delivery.
       </td></tr>

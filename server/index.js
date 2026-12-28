@@ -11,7 +11,7 @@ import shippingRoutes from './routes/shipping.js';
 import contactRoutes from './routes/contact.js';
 import eventsRoutes from './routes/events.js';
 import returnsRoutes from './routes/returns.js';
-import feedbackRoutes from './routes/feedback.js';
+import feedbackRoutes, { emailFeedback } from './routes/feedback.js';
 import adminRoutes from './routes/admin.js';
 import newsletterAdminRoutes from './routes/newsletter-admin.js';
 import newsletterRoutes from './routes/newsletter.js';
@@ -112,6 +112,9 @@ app.use('/api/site-photos', sitePhotosRoutes);
 const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
   .split(',')
   .map(s => s.trim().replace(/\/$/, ''));
+
+// Posted by mail apps, from no origin of ours, so it comes before the check.
+app.use('/api/feedback/email', emailFeedback);
 
 app.use(cors({
   origin: (origin, callback) => {
