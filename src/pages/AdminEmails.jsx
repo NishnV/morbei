@@ -78,7 +78,7 @@ const AdminEmails = ({ token }) => {
                     <label className="nl-field">
                         <span className="nl-label">SEND THE TEST TO</span>
                         <input className="ret-note" type="email" required value={to} onChange={(e) => setTo(e.target.value)} />
-                        <span className="nl-hint">Password, unsubscribe and rating links in a test do not work, on purpose.</span>
+                        <span className="nl-hint">Password and unsubscribe links in a test do not work, on purpose. Ratings can be tried and are not saved.</span>
                     </label>
                     <button className="ret-btn" type="submit" disabled={busy || !id || !to.trim()}>{busy ? 'SENDING…' : 'SEND TEST'}</button>
                     {note && <p className="nl-ok em-result" role="status">{note}</p>}
