@@ -1,16 +1,14 @@
-import express, { Router } from 'express';
-import rateLimit from 'express-rate-limit';
+import { Router } from 'express';
 import jwt from 'jsonwebtoken';
 import { get, run } from '../db/pg.js';
 import { notifySlackError } from '../services/slack.js';
-import { siteLink } from '../services/email.js';
 
 /**
  * "Tell us how we did" — the five faces in the delivery email.
  *
- * Each face is a link carrying the rating, and this is where the click lands.
- * The email can also hold a form (feedbackForm in services/email.js), which
- * most mail apps can submit, though not Outlook; see emailFeedback below.
+ * The email cannot collect anything itself: no mail client runs scripts and
+ * none will POST a form anywhere useful. So each face is a link carrying the
+ * rating, and this is where the click lands.
  *
  * The token names the order and nothing else. It is signed rather than
  * stored because there is nothing to revoke: a stale feedback link lets
@@ -39,78 +37,6 @@ function orderIdFromToken(token) {
     }
 }
 
-// Trimmed and capped rather than refused: a customer who writes an essay has
-// said something worth keeping, and bouncing them for length after they have
-// typed it is a poor way to collect feedback.
-const commentOf = (text) => String(text || '').trim().slice(0, 2000) || null;
-
-/** An answer somebody pressed SUBMIT on, on the page or in the email. */
-async function saveAnswer(orderId, rating, comment) {
-    // Upsert on the order: tapping a face in the email and then changing the
-    // answer on the page is one opinion, not two.
-    await run(
-        `INSERT INTO order_feedback (order_id, rating, comment, source)
-         VALUES ($1, $2, $3, 'page')
-         ON CONFLICT (order_id) DO UPDATE SET
-            rating = EXCLUDED.rating,
-            comment = COALESCE(EXCLUDED.comment, order_feedback.comment),
-            source = 'page',
-            updated_at = now()`,
-        [orderId, rating, comment]
-    );
-
-    // Tell the store, but only when it is worth interrupting them for. A
-    // five-star rating with no comment is not news; a low one, or any rating
-    // someone took the trouble to explain, is.
-    if (rating <= 3 || comment) {
-        const order = await get('SELECT shopify_order_number FROM orders WHERE id = $1', [orderId]);
-        const num = order?.shopify_order_number || orderId;
-        notifySlackError(
-            `Order #${num}: ${rating}/5${comment ? ' with a comment' : ''}`,
-            new Error(comment || `rated ${rating} out of 5`)
-        ).catch(() => {});
-    }
-}
-
-/**
- * The form inside the delivery email. A mail app posts it as a plain web form
- * and opens whatever comes back, so the answer is always a page of the site:
- * a thank-you, or the feedback page itself when something is missing.
- *
- * Mounted ahead of the CORS check, because the request comes from wherever
- * the customer reads their mail. The signed token is what lets it in.
- *
- * What they wrote travels after a #, which browsers never send to a server.
- */
-export const emailFeedback = Router();
-const page = (query, comment) => siteLink(`/feedback?${new URLSearchParams(query)}${comment ? `#c=${encodeURIComponent(comment)}` : ''}`);
-emailFeedback.use(express.urlencoded({ extended: false, limit: '60kb' }));
-emailFeedback.use(rateLimit({
-    windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false,
-    handler: (req, res) => res.redirect(303, page({ t: String(req.body?.t || '') }, commentOf(req.body?.comment))),
-}));
-emailFeedback.post('/', async (req, res) => {
-    const token = String(req.body?.t || '');
-    const comment = commentOf(req.body?.comment);
-    const rating = Number(req.body?.rating);
-    const chosen = Number.isInteger(rating) && rating >= 1 && rating <= 5;
-    try {
-        const orderId = orderIdFromToken(token);
-        if (orderId === null) return res.redirect(303, page({ t: '' }));
-        if (!chosen) return res.redirect(303, page({ t: token, from: 'email' }, comment));
-        // The email tester's made-up order: show what arrived, save nothing.
-        if (orderId === 0) return res.redirect(303, page({ sent: 'test', r: rating }, comment));
-        const order = await get('SELECT id FROM orders WHERE id = $1', [orderId]);
-        if (!order) return res.redirect(303, page({ t: '' }));
-        await saveAnswer(orderId, rating, comment);
-        return res.redirect(303, page({ sent: 1, r: rating }));
-    } catch (err) {
-        console.error('feedback from email failed:', err);
-        // The page can still save it: the face is in the link, the words after the #.
-        return res.redirect(303, page({ t: token, from: 'email', ...(chosen ? { r: rating } : {}) }, comment));
-    }
-});
-
 const router = Router();
 
 /**
@@ -124,8 +50,6 @@ const router = Router();
 router.post('/check', async (req, res) => {
     try {
         const orderId = orderIdFromToken(req.body?.token);
-        // The email tester's made-up order works like a real one but saves nothing.
-        if (orderId === 0) return res.json({ valid: true, test: true, orderNumber: null, rating: null, comment: null, source: null });
         if (!orderId) return res.status(410).json({ valid: false });
 
         const order = await get(
@@ -152,13 +76,12 @@ router.post('/check', async (req, res) => {
 router.post('/', async (req, res) => {
     try {
         const orderId = orderIdFromToken(req.body?.token);
-        if (orderId === null) return res.status(410).json({ error: 'linkExpired' });
+        if (!orderId) return res.status(410).json({ error: 'linkExpired' });
 
         const rating = Number(req.body?.rating);
         if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
             return res.status(400).json({ error: 'Please choose a rating.' });
         }
-        if (orderId === 0) return res.json({ ok: true, saved: false, rating });
 
         // A face tapped in the email, saved as the page opens. Tapping and
         // closing the page is the most common answer there is, and it used to
@@ -200,9 +123,38 @@ router.post('/', async (req, res) => {
             const kept = await get('SELECT * FROM order_feedback WHERE order_id = $1', [orderId]);
             return res.json({ ok: true, saved: false, rating: kept?.rating ?? null });
         }
-        const comment = commentOf(req.body?.comment);
+        // Trimmed and capped rather than refused: a customer who writes an
+        // essay has said something worth keeping, and bouncing them for
+        // length after they have typed it is a poor way to collect feedback.
+        const comment = String(req.body?.comment || '').trim().slice(0, 2000) || null;
 
-        await saveAnswer(orderId, rating, comment);
+        // Upsert on the order: tapping a face in the email and then changing
+        // the answer on the page is one opinion, not two.
+        await run(
+            `INSERT INTO order_feedback (order_id, rating, comment, source)
+             VALUES ($1, $2, $3, 'page')
+             ON CONFLICT (order_id) DO UPDATE SET
+                rating = EXCLUDED.rating,
+                comment = COALESCE(EXCLUDED.comment, order_feedback.comment),
+                source = 'page',
+                updated_at = now()`,
+            [orderId, rating, comment]
+        );
+
+        // Tell the store, but only when it is worth interrupting them for.
+        // A five-star rating with no comment is not news; a low one, or any
+        // rating someone took the trouble to explain, is.
+        if (rating <= 3 || comment) {
+            const order = await get(
+                'SELECT shopify_order_number FROM orders WHERE id = $1', [orderId]
+            );
+            const num = order?.shopify_order_number || orderId;
+            notifySlackError(
+                `Order #${num}: ${rating}/5${comment ? ' with a comment' : ''}`,
+                new Error(comment || `rated ${rating} out of 5`)
+            ).catch(() => {});
+        }
+
         return res.json({ ok: true });
     } catch (err) {
         console.error('feedback submit failed:', err);

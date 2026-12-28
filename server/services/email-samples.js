@@ -110,10 +110,6 @@ const SAMPLES = [
         id: 'order-delivered', group: 'Orders', name: 'Order delivered, asking for a rating',
         run: ({ lines }) => sendDeliveryNotice({ order: orderOf(lines), user: CUSTOMER, cartLines: lines }),
     },
-    {
-        id: 'order-delivered-form', group: 'Orders', name: 'Order delivered, answered inside the email (new, not in use yet)',
-        run: ({ lines }) => sendDeliveryNotice({ order: orderOf(lines), user: CUSTOMER, cartLines: lines, form: true }),
-    },
     { id: 'order-cancelled', group: 'Orders', name: 'Order cancelled, refunded', run: (s) => cancellation(s, true) },
     { id: 'order-cancelled-unpaid', group: 'Orders', name: 'Order cancelled, nothing charged', run: (s) => cancellation(s, false) },
 

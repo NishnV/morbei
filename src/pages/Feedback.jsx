@@ -28,31 +28,19 @@ const Feedback = () => {
     const [searchParams] = useSearchParams();
     const token = searchParams.get('t') || '';
     const fromEmail = Number(searchParams.get('r'));
-    // After the form in the email: saved, or 'test' for the email tester's.
-    const sent = searchParams.get('sent');
-    // Sent here to choose a face. What they typed comes with them, after the #.
-    const unfinished = searchParams.get('from') === 'email';
-    const [typed] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('c') || '');
 
-    const [state, setState] = useState(sent ? 'done' : 'checking');   // checking | ready | expired | done
+    const [state, setState] = useState('checking');   // checking | ready | expired | done
     const [orderNumber, setOrderNumber] = useState(null);
     const [rating, setRating] = useState(
         Number.isInteger(fromEmail) && fromEmail >= 1 && fromEmail <= 5 ? fromEmail : null
     );
-    const [comment, setComment] = useState(typed);
-    const [error, setError] = useState(unfinished && !fromEmail ? 'Please choose a face, then press submit.' : '');
+    const [comment, setComment] = useState('');
+    const [error, setError] = useState('');
     const [saving, setSaving] = useState(false);
     // The tapped face was saved on arrival.
     const [tapSaved, setTapSaved] = useState(false);
-    const [isTest, setIsTest] = useState(false);
-
-    // Their words need not stay in the address bar.
-    useEffect(() => {
-        if (window.location.hash) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
-    }, []);
 
     useEffect(() => {
-        if (sent) return undefined;
         let alive = true;
         (async () => {
             if (!token) { setState('expired'); return; }
@@ -60,7 +48,6 @@ const Feedback = () => {
                 const data = await feedbackAPI.check(token);
                 if (!alive) return;
                 setOrderNumber(data.orderNumber);
-                setIsTest(Boolean(data.test));
                 const tapped = Number.isInteger(fromEmail) && fromEmail >= 1 && fromEmail <= 5;
                 if (tapped && data.source !== 'page') {
                     // Save the face they tapped now. If saving fails the page
@@ -75,14 +62,14 @@ const Feedback = () => {
                     // A submitted answer is on record; show what they said.
                     setRating(data.rating);
                 }
-                if (data.comment && !typed) setComment(data.comment);
+                if (data.comment) setComment(data.comment);
                 setState('ready');
             } catch {
                 if (alive) setState('expired');
             }
         })();
         return () => { alive = false; };
-    }, [token, fromEmail, sent, typed]);
+    }, [token, fromEmail]);
 
     const submit = async (e) => {
         e.preventDefault();
@@ -121,19 +108,9 @@ const Feedback = () => {
 
                 {state === 'done' && (
                     <>
-                        {/* Not every mail app marks the chosen face clearly. */}
-                        {sent && rating && (
-                            <img className="fb-sent" src={`/email-face-${rating}.png`} alt={`You chose ${rating} out of 5`} width="58" height="58" />
-                        )}
                         <p className="fb-body">
                             Thank you — that is genuinely useful to us.
                         </p>
-                        {sent === 'test' && (
-                            <p className="fb-body">
-                                This was a test email, so nothing was saved. We received: {rating} out of 5
-                                {typed ? `, “${typed}”` : ', no comment'}.
-                            </p>
-                        )}
                         <Link className="fb-link" to="/shop/all">CONTINUE SHOPPING</Link>
                     </>
                 )}
@@ -143,7 +120,6 @@ const Feedback = () => {
                         {orderNumber && (
                             <p className="fb-body">ORDER NO. {orderNumber}</p>
                         )}
-                        {isTest && <p className="fb-body">TEST EMAIL — NOTHING WILL BE SAVED.</p>}
                         {tapSaved && (
                             <p className="fb-body">
                                 THANK YOU — YOUR RATING IS SAVED.
@@ -156,7 +132,7 @@ const Feedback = () => {
                                     key={n}
                                     type="button"
                                     className={`fb-face${rating === n ? ' is-chosen' : ''}`}
-                                    onClick={() => { setRating(n); setError(''); }}
+                                    onClick={() => setRating(n)}
                                     aria-pressed={rating === n}
                                     aria-label={`${n} out of 5`}
                                 >
