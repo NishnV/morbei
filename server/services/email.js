@@ -271,9 +271,6 @@ const PHONE_CSS = `
   .m-fb-faces { padding:16px 4px 11px 4px !important; }
   .m-face { width:39px !important; height:39px !important; }
   .m-face-td { padding-left:2px !important; padding-right:2px !important; }
-  .m-ff { width:42px !important; height:70px !important; background-size:40px 40px !important; }
-  .m-ff-i { margin-top:48px !important; }
-  .m-ff-c { font-size:16px !important; }
   .m-fb-note { padding-top:7px !important; height:59px !important; font-size:7px !important; line-height:15px !important; }
   .m-fb-submit { padding-top:6px !important; line-height:15px !important; font-size:6px !important; }
   .m-fb-submit-a { font-size:6px !important; }
@@ -840,22 +837,21 @@ const API_URL = (process.env.PUBLIC_API_URL?.trim()
     || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : 'https://morbei-production.up.railway.app')).replace(/\/$/, '');
 
 /**
- * The faces and a comment box as a form, answered inside the email.
+ * The approved feedback box as a form, answered inside the email.
  *
  * Gmail and Apple Mail submit it, and open the page it answers with. Outlook
- * and Yahoo on iPhone do not, so there is a link to the feedback page too.
- * For now only the email tester sends it.
+ * and Yahoo on iPhone do not, so a link to the feedback page shows wherever
+ * the form is not known to work. For now only the email tester sends it.
  *
  * The faces are backgrounds, not <img>: a phone may open a picture that is
- * tapped. Gmail cannot restyle a chosen one, so the round button under each
- * stays visible. The box and the button are dark on white, which can be read
- * whether or not a dark mode turns them round.
+ * tapped. The design shows no round buttons, so FEEDBACK_FORM_CSS lays each
+ * one over its face. An app that ignores those styles shows it underneath.
  */
 function feedbackForm(order) {
     const token = signFeedbackToken(order.id);
-    const face = (n) => `<td align="center" class="gm-skip m-face-td" style="padding:0 4px;">
-                <label class="m-ff" style="display:block;width:64px;height:92px;margin:0 auto;background-image:url('${SITE_URL}/email-face-${n}.png');background-size:58px 58px;background-position:center top;background-repeat:no-repeat;cursor:pointer;">
-                  <input type="radio" name="rating" value="${n}" aria-label="${n} out of 5" class="m-ff-i" style="width:20px;height:20px;margin:68px 0 0 0;">
+    const face = (n) => `<td align="center" class="gm-skip m-face-td" style="padding:0 6px;">
+                <label class="m-ff" style="display:block;width:58px;height:88px;margin:0 auto;font-size:0;line-height:0;text-align:center;background-image:url('${SITE_URL}/email-face-${n}.png');background-size:58px 58px;background-position:center top;background-repeat:no-repeat;cursor:pointer;">
+                  <input type="radio" name="rating" value="${n}" aria-label="${n} out of 5" class="m-ff-i" style="width:16px;height:16px;margin:66px 0 0 0;padding:0;cursor:pointer;">
                 </label>
               </td>`;
     return `
@@ -866,28 +862,70 @@ function feedbackForm(order) {
         <form action="${esc(API_URL)}/api/feedback/email" method="post" target="_blank" style="margin:0;padding:0;">
         <input type="hidden" name="t" value="${esc(token)}">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="br" style="border:1px solid #6c6c6c;">
-          <tr><td style="padding:20px 6px 16px 6px;">
+          <tr><td class="m-ff-row" style="padding:16px 10px 5px 10px;">
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
               <tr>${[5, 4, 3, 2, 1].map(face).join('')}</tr>
             </table>
           </td></tr>
           <tr><td height="1" bgcolor="#6c6c6c" style="height:1px;font-size:1px;line-height:1px;background-color:#6c6c6c;background-image:linear-gradient(#6c6c6c,#6c6c6c);">&nbsp;</td></tr>
-          <tr><td align="center" class="c-w" style="padding:16px 16px 12px 16px;font-family:${FONT_SANS};font-size:10px;line-height:14px;letter-spacing:0.1em;color:#ffffff;text-transform:uppercase;">TELL US MORE</td></tr>
-          <tr><td align="center" class="gm-skip" style="padding:0 16px 18px 16px;">
-            <textarea name="comment" rows="4" maxlength="2000" aria-label="Tell us more" class="m-ff-c" style="display:block;box-sizing:border-box;width:100%;height:92px;margin:0;padding:10px 12px;border:0;border-radius:0;background-color:#ffffff;color:#111111;font-family:${FONT_SANS};font-size:14px;line-height:20px;"></textarea>
-          </td></tr>
+          <tr><td align="center" class="gm-skip" style="padding:0;">${gmailKeep(`<label class="c-w m-ff-more" style="display:block;padding:15px 16px 0 16px;font-family:${FONT_SANS};font-size:10px;line-height:14px;letter-spacing:0.1em;color:#ffffff;text-align:center;text-transform:uppercase;">TELL US MORE
+            <textarea name="comment" rows="3" maxlength="2000" aria-label="Tell us more" class="c-w m-ff-c" style="display:block;box-sizing:border-box;width:100%;height:81px;margin:0;padding:5px 0 0 0;border:0;border-radius:0;outline:0;resize:none;-webkit-appearance:none;appearance:none;background-color:#0a0a0b;color:#ffffff;font-family:${FONT_SANS};font-size:14px;line-height:20px;letter-spacing:0;text-align:center;text-transform:none;"></textarea>
+          </label>`)}</td></tr>
         </table>
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-          <tr><td align="center" class="gm-skip" style="padding:20px 0 0 0;">
-            <input type="submit" value="SUBMIT" style="-webkit-appearance:none;appearance:none;border:0;border-radius:0;background-color:#ffffff;color:#111111;padding:14px 42px;font-family:${FONT_SANS};font-size:11px;line-height:16px;letter-spacing:2px;cursor:pointer;">
-          </td></tr>
+          <tr><td align="center" class="gm-skip m-ff-end" style="padding:6px 0 0 0;">${gmailKeep(`<input type="submit" value="SUBMIT" class="c-w m-ff-s" style="display:block;margin:0 auto;height:38px;-webkit-appearance:none;appearance:none;border:0;border-radius:0;background-color:#0a0a0b;color:#ffffff;padding:0 30px;font-family:${FONT_SANS};font-size:10px;line-height:18px;letter-spacing:0.1em;text-decoration:underline;cursor:pointer;">`)}</td></tr>
         </table>
         </form>
       </td></tr>
-      <tr><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:16px 24px 0 24px;font-size:9px;line-height:16px;">
+      <tr class="m-ff-help"><td align="center" bgcolor="#0a0a0a" class="bg-d" style="background-color:#0a0a0a;padding:4px 24px 0 24px;font-size:9px;line-height:16px;">
         <a href="${SITE_URL}/feedback?t=${encodeURIComponent(token)}" class="c-m" style="font-family:${FONT_SANS};font-size:9px;letter-spacing:0.1em;color:#8a8a8a;text-decoration:underline;text-transform:uppercase;">CAN&#39;T SUBMIT? ANSWER HERE</a>
       </td></tr>`;
 }
+
+/**
+ * How the form comes to look like the design. Three blocks, because a mail
+ * app may throw away a whole block over one selector it does not know.
+ *
+ * 1. The phone design's measurements.
+ * 2. Gmail (`u + .body`, see GMAIL_CSS) has no :checked, so only the phone's
+ *    own button can show which face was chosen. It covers the face, and
+ *    `color` hides it there: it lends the face its colour and nothing else,
+ *    so white or grey changes nothing and the blue of a chosen one shows.
+ * 3. Apple Mail knows :checked, and Gmail and Outlook drop these rules. The
+ *    button is unseen until chosen, then a white disc with the face in black.
+ *
+ * The box and SUBMIT are #0a0a0b so as not to be given a gradient, which
+ * Gmail would leave dark under text it has turned black. In Gmail they are
+ * black, which its two layers make disappear.
+ */
+const FEEDBACK_FORM_CSS = `
+@media only screen and (max-width: 480px) {
+  .m-ff-row { padding:16px 4px 0 4px !important; }
+  .m-ff { width:39px !important; height:62px !important; background-size:39px 39px !important; }
+  .m-ff-i { margin-top:43px !important; width:14px !important; height:14px !important; }
+  .m-ff-more { padding-top:7px !important; font-size:7px !important; line-height:15px !important; }
+  .m-ff-c { height:44px !important; padding-top:2px !important; font-size:16px !important; }
+  .m-ff-end { padding-top:0 !important; }
+  .m-ff-s { height:28px !important; font-size:6px !important; line-height:15px !important; }
+}
+</style>
+<style>
+  u + .body .m-ff-i { width:58px !important; height:58px !important; margin:0 !important; mix-blend-mode:color; }
+  u + .body .m-ff-help { display:none !important; }
+  u + .body .m-ff-c, u + .body .m-ff-s { background-color:#000000 !important; }
+@media only screen and (max-width: 480px) {
+  u + .body .m-ff { height:54px !important; }
+  u + .body .m-ff-i { width:39px !important; height:39px !important; }
+}
+</style>
+<style>
+  .m-ff-i:not(:checked) { opacity:0 !important; width:58px !important; height:58px !important; margin:0 !important; }
+  .m-ff-i:checked { -webkit-appearance:none !important; appearance:none !important; width:58px !important; height:58px !important; margin:0 !important; border:0 !important; border-radius:50% !important; background:#ffffff !important; mix-blend-mode:difference; }
+  .m-ff-help:not(:checked) { display:none !important; }
+@media only screen and (max-width: 480px) {
+  .m-ff:not(:checked) { height:54px !important; }
+  .m-ff-i:not(:checked), .m-ff-i:checked { width:39px !important; height:39px !important; }
+}`;
 
 /**
  * The five faces from the design, as a row of links.
@@ -964,6 +1002,7 @@ export async function sendDeliveryNotice({ order, user, cartLines, returnWindowD
             footerTop: 18,
             phone: { logoGap: 24, introTop: 6, labelTop: 39 },
             intro: numberLine(order),
+            extraCss: form ? FEEDBACK_FORM_CSS : '',
             isTest: Boolean(order.is_test),
             // Order of the design: ask how it went first, while the parcel
             // is still in their hands, then the returns window, then the

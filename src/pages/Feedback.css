@@ -72,6 +72,11 @@
     height: 58px;
 }
 
+.fb-sent {
+    display: block;
+    margin: 0 auto 1.5rem;
+}
+
 .fb-face.is-chosen,
 .fb-face:focus-visible {
     opacity: 1;

@@ -121,6 +121,10 @@ const Feedback = () => {
 
                 {state === 'done' && (
                     <>
+                        {/* Not every mail app marks the chosen face clearly. */}
+                        {sent && rating && (
+                            <img className="fb-sent" src={`/email-face-${rating}.png`} alt={`You chose ${rating} out of 5`} width="58" height="58" />
+                        )}
                         <p className="fb-body">
                             Thank you — that is genuinely useful to us.
                         </p>

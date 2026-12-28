@@ -103,7 +103,7 @@ emailFeedback.post('/', async (req, res) => {
         const order = await get('SELECT id FROM orders WHERE id = $1', [orderId]);
         if (!order) return res.redirect(303, page({ t: '' }));
         await saveAnswer(orderId, rating, comment);
-        return res.redirect(303, page({ sent: 1 }));
+        return res.redirect(303, page({ sent: 1, r: rating }));
     } catch (err) {
         console.error('feedback from email failed:', err);
         // The page can still save it: the face is in the link, the words after the #.
