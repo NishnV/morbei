@@ -21,7 +21,7 @@ export const findAccount = (email) => get(
     'SELECT * FROM users WHERE email = $1 AND (password <> $2 OR password_hash IS NOT NULL)', [email, GUEST_PASSWORD]
 );
 
-/** An account whose password we never had. */
+/** An account without a password: one we never had, or one that Google opens. */
 export const hasNoPassword = async (email) => {
     const account = await findAccount(email);
     return Boolean(account && !account.password_hash);
@@ -63,6 +63,34 @@ export async function openAccount({ email, firstName, lastName, phone }) {
     return user;
 }
 
+/** Whether this Google account has opened an account here before. */
+export const googleIsKnown = async (googleId) => Boolean(await get('SELECT 1 FROM users WHERE google_id = $1', [googleId]));
+
+/**
+ * The account of somebody who came in through Google, made if there is none.
+ *
+ * Found by Google's number for them, and the first time by their address. The
+ * caller has made sure that the address is theirs (googleProfile), because
+ * this opens whatever account already has it, orders and all.
+ */
+export async function openWithGoogle({ id, email, firstName, lastName }) {
+    const known = await get('SELECT email FROM users WHERE google_id = $1', [id]);
+    if (known) return openAccount({ email: known.email });
+
+    // Google's name for them only where we have none: ours is on their orders.
+    const row = await get('SELECT first_name, last_name FROM users WHERE email = $1', [email]);
+    const named = Boolean(row?.first_name || row?.last_name);
+    const user = await openAccount({ email, ...(named ? {} : { firstName, lastName }) });
+    // Another Google account was tied to this address: the mailbox has changed
+    // hands, or been remade. Whoever was signed in through that one is out.
+    return get(
+        `UPDATE users SET google_id = $2,
+                token_version = token_version + CASE WHEN google_id IS NULL THEN 0 ELSE 1 END
+          WHERE id = $1 RETURNING *`,
+        [user.id, id]
+    );
+}
+
 // Something to compare against for an address with no account, so that the
 // answer takes as long as it does for one that has.
 let decoy;
@@ -79,7 +107,7 @@ const decoyHash = () => (decoy ??= hashPassword('no account has this password'))
  * Throws only when there is no answer: Shopify unreachable, about a password
  * only it knows.
  *
- * @returns {Promise<{user: object}|{user: null, noPassword?: boolean}>}
+ * @returns {Promise<{user: object}|{user: null, noPassword?: boolean, google?: boolean}>}
  */
 export async function signIn(email, password) {
     const account = await findAccount(email);
@@ -91,7 +119,9 @@ export async function signIn(email, password) {
         await copyAddresses(user, () => createCustomerAccessToken(email, password).then((r) => r.token?.accessToken));
         return { user };
     }
-    if (!shopifyHasAccounts()) return { user: null, noPassword: Boolean(account && !account.password_hash) };
+    if (!shopifyHasAccounts()) {
+        return { user: null, noPassword: Boolean(account && !account.password_hash), google: Boolean(account?.google_id) };
+    }
 
     let token;
     let customer;

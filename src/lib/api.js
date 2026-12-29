@@ -236,6 +236,15 @@ export const authAPI = {
     // code is in their inbox, and firstPassword below comes after it.
     login: (email, password) =>
         apiFetch('/auth/login', { method: 'POST', body: JSON.stringify({ email, password, ownSession: true }) }),
+    // Sign in, or up, with what Google sent the browser back with: { code,
+    // verifier }. Answers like login. Throws 428 with `pending` and `email`
+    // when a code has gone to that address first; once it is entered, the same
+    // call with { pending } finishes it.
+    google: ({ email, ...body }) =>
+        apiFetch('/auth/google', {
+            method: 'POST',
+            body: JSON.stringify({ ...body, ...(email ? { emailProof: emailProofFor(email) } : {}) }),
+        }),
     // A fresh session in exchange for our own one, while that is still good.
     renew: () => apiFetch('/auth/renew', { method: 'POST' }),
     // Ask for a reset link. Like login, a 503 means the server has this

@@ -496,6 +496,14 @@ export function AuthProvider({ children }) {
     [dropShopifySession, fetchCustomer, saveToken]
   );
 
+  /** Sign in, or up, with Google: see authAPI.google. */
+  const loginWithGoogle = useCallback(async (body) => {
+    const out = await authAPI.google(body);
+    dropShopifySession();
+    setBackendToken(out.token);
+    setCustomer(customerFrom(out.account));
+  }, [dropShopifySession]);
+
   /**
    * Log out the current customer.
    */
@@ -690,6 +698,7 @@ export function AuthProvider({ children }) {
     error,
     signUp,
     login,
+    loginWithGoogle,
     logout,
     recoverPassword,
     resetPassword,

@@ -7,6 +7,8 @@ import './Profile.css';
 import '../styles/verify.css';
 import SiteImage from '../components/SiteImage';
 import PasswordField from '../components/PasswordField';
+import GoogleButton from '../components/GoogleButton';
+import { isGoogleReturn, takeGoogleReturn } from '../lib/googleSignIn';
 
 /** The six digits from the email, at sign-up and at sign-in. */
 const EmailCode = ({ title, note, code, setCode, busy, onSubmit, onAgain, onChangeEmail }) => (
@@ -40,7 +42,7 @@ const EmailCode = ({ title, note, code, setCode, busy, onSubmit, onAgain, onChan
 const Profile = () => {
     const {
         customer, loading,
-        login, signUp, logout, recoverPassword,
+        login, loginWithGoogle, signUp, logout, recoverPassword,
         addAddress, updateAddress, deleteAddress, setDefaultAddress
     } = useCustomer();
     const navigate = useNavigate();
@@ -96,7 +98,7 @@ const Profile = () => {
             if (err.data?.codeNeeded) {
                 setVerifyCode('');
                 setNewPassword('');
-                setFirstTime({ email: form.email.trim(), step: 'code' });
+                setFirstTime({ email: form.email.trim(), step: 'code', google: Boolean(err.data.google) });
                 return;
             }
             setMessage(err.message || 'Login failed');
@@ -233,6 +235,65 @@ const Profile = () => {
         setNewPassword('');
         setVerifyBusy(false);
     };
+
+    // Back from Google. While its answer is being checked there is nothing to
+    // fill in, and `googleCode` is the code step for an address that Google
+    // does not run the mailbox of: { email, pending, acceptsMarketing }.
+    const [googleBusy, setGoogleBusy] = useState(isGoogleReturn);
+    const [googleCode, setGoogleCode] = useState(null);
+    React.useEffect(() => {
+        const back = takeGoogleReturn();
+        if (!back) return;
+        navigate('/profile', { replace: true }); // the code out of the address bar
+        const { trip, code, error } = back;
+        returnToRef.current = trip.from || null;
+        if (trip.view) setView(trip.view);
+        if (!code) {
+            setMessage(error);
+            setGoogleBusy(false);
+            return;
+        }
+        const { acceptsMarketing } = trip;
+        loginWithGoogle({ code, verifier: trip.verifier, acceptsMarketing })
+            .catch((err) => {
+                if (err.status === 428) setGoogleCode({ email: err.data.email, pending: err.data.pending, acceptsMarketing });
+                else setMessage(err.message);
+            })
+            .finally(() => setGoogleBusy(false));
+        // Once, when the page opens.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    const submitGoogleCode = async () => {
+        const code = verifyCode.trim();
+        if (!/^[0-9]{6}$/.test(code)) { setMessage('Enter the six digits from the email.'); return; }
+        setVerifyBusy(true);
+        setMessage('');
+        try {
+            await authAPI.verifyEmail(googleCode.email, code, 'signup');
+            await loginWithGoogle(googleCode);
+            setGoogleCode(null);
+        } catch (err) {
+            setMessage(err.message);
+        } finally {
+            setVerifyCode('');
+            setVerifyBusy(false);
+        }
+    };
+
+    const resendGoogleCode = async () => {
+        setVerifyBusy(true);
+        try {
+            await authAPI.sendCode(googleCode.email, 'signup');
+            setMessage('We sent you a new code.');
+        } catch (err) {
+            setMessage(err.message);
+        } finally {
+            setVerifyBusy(false);
+        }
+    };
+
+    const googleTrip = { from: returnToRef.current, view, acceptsMarketing: view === 'signup' && form.notify };
 
     const useSuggestion = async () => {
         const fixed = suggestion;
@@ -538,7 +599,30 @@ const Profile = () => {
 
             {/* Right form panel */}
             <div className="profile-auth-form-panel">
-                {view === 'signup' && (
+                {googleBusy && (
+                    <div className="profile-auth-form-container" role="status">
+                        <h1 className="profile-auth-title">SIGNING YOU IN…</h1>
+                    </div>
+                )}
+
+                {googleCode && (
+                    <div className="profile-auth-form-container">
+                        <h1 className="profile-auth-title">ONE LAST STEP</h1>
+                        {message && <p className="profile-auth-error">{message}</p>}
+                        <EmailCode
+                            title="CONFIRM YOUR EMAIL"
+                            note={<>Enter the code we sent to {googleCode.email}. We only ask this once.</>}
+                            code={verifyCode}
+                            setCode={setVerifyCode}
+                            busy={verifyBusy}
+                            onSubmit={submitGoogleCode}
+                            onAgain={resendGoogleCode}
+                            onChangeEmail={() => { setGoogleCode(null); setVerifyCode(''); setMessage(''); }}
+                        />
+                    </div>
+                )}
+
+                {!googleBusy && !googleCode && view === 'signup' && (
                     <div className="profile-auth-form-container">
                         <h1 className="profile-auth-title">CREATE YOUR ACCOUNT</h1>
                         {message && <p className="profile-auth-error">{message}</p>}
@@ -632,6 +716,7 @@ const Profile = () => {
                             </button>
                         </form>
                         )}
+                        {!verifyFor && <GoogleButton trip={googleTrip} onError={setMessage} />}
 
                         <div className="profile-auth-switch">
                             <span className="profile-auth-switch-text">Already have an account? </span>
@@ -645,14 +730,16 @@ const Profile = () => {
                     </div>
                 )}
 
-                {view === 'login' && (
+                {!googleBusy && !googleCode && view === 'login' && (
                     <div className="profile-auth-form-container">
                         <h1 className="profile-auth-title">LOGIN</h1>
                         {message && <p className="profile-auth-error">{message}</p>}
                         {firstTime?.step === 'code' && (
                             <EmailCode
-                                title="WE HAVE UPDATED OUR SIGN-IN"
-                                note={<>Enter the code we sent to {firstTime.email}, then choose a password. Your orders and details are all still here.</>}
+                                title={firstTime.google ? 'YOU SIGN IN WITH GOOGLE' : 'WE HAVE UPDATED OUR SIGN-IN'}
+                                note={firstTime.google
+                                    ? <>Press Continue with Google below. To use a password as well, enter the code we sent to {firstTime.email}, then choose one.</>
+                                    : <>Enter the code we sent to {firstTime.email}, then choose a password. Your orders and details are all still here.</>}
                                 code={verifyCode}
                                 setCode={setVerifyCode}
                                 busy={verifyBusy}
@@ -711,6 +798,7 @@ const Profile = () => {
                             </button>
                         </form>
                         )}
+                        {(!firstTime || (firstTime.google && firstTime.step === 'code')) && <GoogleButton trip={googleTrip} onError={setMessage} />}
 
                         <div className="profile-auth-switch">
                             <span className="profile-auth-switch-text">Don't have an account? </span>

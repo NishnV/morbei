@@ -14,7 +14,8 @@ import {
 import { setCustomerPassword, findCustomerByEmail } from '../services/shopify-admin.js';
 import { sendVerificationCode, sendPasswordReset } from '../services/email.js';
 import { accountsHere, shopifyHasAccounts } from '../services/account-mode.js';
-import { GUEST_PASSWORD, findAccount, hasNoPassword, openAccount, signIn } from '../services/accounts.js';
+import { GUEST_PASSWORD, findAccount, hasNoPassword, openAccount, signIn, googleIsKnown, openWithGoogle } from '../services/accounts.js';
+import { googleClientId, googleProfile } from '../services/google-sign-in.js';
 import { readAccount, readProfile } from '../services/address-book.js';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
@@ -124,7 +125,7 @@ function emailProofValid(proof, email) {
  *
  * @returns {Promise<{status: number, body: object}>} what to answer whoever asked
  */
-async function mailCode(email, { signIn = false } = {}) {
+async function mailCode(email, { signIn = false, google = false } = {}) {
     const existing = await get('SELECT * FROM email_codes WHERE email = $1', [email]);
     if (existing) {
         const sinceSent = (Date.now() - new Date(existing.last_sent_at)) / 1000;
@@ -163,7 +164,7 @@ async function mailCode(email, { signIn = false } = {}) {
     );
 
     try {
-        await sendVerificationCode(email, code, CODE_TTL_MINUTES, { signIn });
+        await sendVerificationCode(email, code, CODE_TTL_MINUTES, { signIn, google });
     } catch (err) {
         // The row is left in place: it records the attempt against the
         // limits, and the customer can ask again in a minute. Telling
@@ -221,8 +222,9 @@ router.post('/email/code', async (req, res) => {
         // "You just tried to sign in" goes only to accounts that are at that
         // step. Anyone can call this with any address, and to somebody who
         // did not try it would read as a scam.
-        const atSignIn = req.body?.purpose === 'signin' && !shopifyHasAccounts() && await hasNoPassword(email);
-        const sent = await mailCode(email, { signIn: atSignIn });
+        const account = req.body?.purpose === 'signin' && !shopifyHasAccounts() && await findAccount(email);
+        const atSignIn = Boolean(account && !account.password_hash);
+        const sent = await mailCode(email, { signIn: atSignIn, google: atSignIn && Boolean(account.google_id) });
         return res.status(sent.status).json(sent.body);
     } catch (err) {
         console.error('verification code error:', err);
@@ -289,6 +291,15 @@ router.post('/email/verify', async (req, res) => {
         return res.status(500).json({ error: 'Something went wrong. Please try again.' });
     }
 });
+
+/** The newsletter box was ticked while making an account. Never stops the account. */
+const joinNewsletter = (email, ip) => run(
+    `INSERT INTO newsletter (email, source, consent_ip) VALUES ($1, 'account', $2)
+     ON CONFLICT (email) DO UPDATE SET unsubscribed_at = NULL,
+         source = EXCLUDED.source, consent_ip = EXCLUDED.consent_ip
+     WHERE newsletter.unsubscribed_at IS NOT NULL`,
+    [email, ip]
+).catch((err) => console.error('Newsletter consent at signup not stored:', err.message));
 
 /**
  * POST /api/auth/signup — create the customer account.
@@ -424,15 +435,7 @@ router.post('/signup', async (req, res) => {
         }
 
         // Shopify keeps this answer while it has the accounts.
-        if (details.acceptsMarketing && !shopifyHasAccounts()) {
-            await run(
-                `INSERT INTO newsletter (email, source, consent_ip) VALUES ($1, 'account', $2)
-                 ON CONFLICT (email) DO UPDATE SET unsubscribed_at = NULL,
-                     source = EXCLUDED.source, consent_ip = EXCLUDED.consent_ip
-                 WHERE newsletter.unsubscribed_at IS NOT NULL`,
-                [email, req.ip]
-            ).catch((err) => console.error('Newsletter consent at signup not stored:', err.message));
-        }
+        if (details.acceptsMarketing && !shopifyHasAccounts()) await joinNewsletter(email, req.ip);
 
         // No session is issued here. The browser signs in next, as anyone
         // else does, and that sign-in is what sends our welcome.
@@ -736,6 +739,12 @@ async function captureLoginPassword(email, password) {
  */
 const SERVER_LOGIN_ENABLED = process.env.SERVER_LOGIN === 'true';
 
+/** What a browser gets once somebody is signed in to an account kept here. */
+const sessionOf = async (user) => ({
+    token: signToken(user.id, user.email, user.token_version, null, ACCOUNT_TOKEN_TTL),
+    account: await readAccount(user.id) || await readProfile(user.id),
+});
+
 /**
  * Sign in to an account kept here, and get our session.
  *
@@ -750,22 +759,20 @@ const SERVER_LOGIN_ENABLED = process.env.SERVER_LOGIN === 'true';
  * have to, or the customer would not know to look for the code.
  */
 async function ownLogin(email, password, res) {
-    const { user, noPassword } = await signIn(email, password);
-    if (user) {
-        return res.json({
-            token: signToken(user.id, user.email, user.token_version, null, ACCOUNT_TOKEN_TTL),
-            account: await readAccount(user.id) || await readProfile(user.id),
-        });
-    }
+    const { user, noPassword, google } = await signIn(email, password);
+    if (user) return res.json(await sessionOf(user));
     if (!noPassword) return res.status(401).json({ error: 'Incorrect email or password.' });
 
-    const sent = await mailCode(email, { signIn: true });
+    const sent = await mailCode(email, { signIn: true, google });
     if (sent.status === 502) return res.status(502).json(sent.body);
     // 428, as /signup and /guest answer: a step is missing. Over the limits
     // it is the same step, because a code sent a moment ago still works.
     return res.status(428).json({
-        error: 'We have updated our sign-in. Please enter the code we emailed you, then choose a password.',
+        error: google
+            ? 'This account opens with Google. Press Continue with Google, or enter the code we emailed you to choose a password.'
+            : 'We have updated our sign-in. Please enter the code we emailed you, then choose a password.',
         codeNeeded: true,
+        ...(google ? { google } : {}),
         ...(sent.status === 200 ? {} : { notSent: sent.body.error }),
     });
 }
@@ -818,6 +825,57 @@ router.post('/login', async (req, res) => {
         notifySlackError('Server-side login failed; clients are falling back to Shopify', err)
             .catch(() => {});
         return res.status(503).json({ disabled: false, unavailable: true });
+    }
+});
+
+/**
+ * POST /api/auth/google — sign in, or up, with Google.
+ *
+ * Takes { code, verifier }, what Google sent the browser back with. An address
+ * whose mailbox Google does not run (a Yahoo address, say) has to be proved
+ * with an emailed code the first time, as Google itself advises, because this
+ * opens any account that already has the address. The answer is then 428 with
+ * `pending`, which says who Google told us they are, signed by us, and comes
+ * back here as { pending, emailProof } after /email/verify.
+ */
+const googlePendingSecret = () => `${process.env.JWT_SECRET}:google-pending`;
+
+router.post('/google', async (req, res) => {
+    if (!googleClientId()) return res.status(503).json({ error: 'Sign in with Google is not available just now. Please use your email.' });
+    try {
+        const { code, verifier, pending, emailProof, acceptsMarketing } = req.body || {};
+        let who;
+        if (pending) {
+            try { who = jwt.verify(String(pending), googlePendingSecret()); } catch { who = null; }
+            if (who && !emailProofValid(emailProof, who.email)) return res.status(428).json({ error: 'emailNotVerified' });
+        } else if (typeof code === 'string' && typeof verifier === 'string' && code.length < 2000 && verifier.length < 200) {
+            // The page asking is the one Google was told to come back to: CORS
+            // lets no other site call this.
+            who = await googleProfile({ code, verifier, origin: String(req.headers.origin || '') });
+        }
+        if (!who) return res.status(400).json({ error: 'That took too long. Please press Continue with Google again.' });
+        if (!EMAIL_RE.test(who.email)) {
+            return res.status(400).json({ error: 'Google has not confirmed the email address on that account. Please use your email instead.' });
+        }
+
+        if (!pending && !who.runsMailbox && !(await googleIsKnown(who.id))) {
+            const sent = await mailCode(who.email);
+            if (sent.status === 502) return res.status(502).json(sent.body);
+            const { id, email, firstName, lastName } = who;
+            return res.status(428).json({
+                error: 'Please enter the code we emailed you.',
+                email,
+                pending: jwt.sign({ id, email, firstName, lastName }, googlePendingSecret(), { expiresIn: EMAIL_PROOF_TTL }),
+            });
+        }
+
+        const user = await openWithGoogle(who);
+        if (acceptsMarketing === true) await joinNewsletter(user.email, req.ip);
+        return res.json(await sessionOf(user));
+    } catch (err) {
+        console.error('google sign-in failed:', err.message);
+        notifySlackError('Sign in with Google failed for a customer', err).catch(() => {});
+        return res.status(502).json({ error: 'We could not reach Google just now. Please try again, or use your email.' });
     }
 });
 

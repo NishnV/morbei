@@ -1,0 +1,55 @@
+.google-signin {
+  width: 100%;
+}
+
+.google-signin-or {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 14px 0;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 0.6rem;
+  letter-spacing: 0.2em;
+}
+
+.google-signin-or::before,
+.google-signin-or::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.15);
+}
+
+/* Google's dark button: fill, line and text colour are theirs. */
+.google-signin-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: #131314;
+  border: 1px solid #8e918f;
+  color: #e3e3e3;
+  padding: 11px 12px;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  /* As Google writes it, not in the site's spaced capitals. */
+  letter-spacing: normal;
+  text-transform: none;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.google-signin-btn svg {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+@media (hover: hover) {
+  .google-signin-btn:hover {
+    background: #1f1f20;
+  }
+}

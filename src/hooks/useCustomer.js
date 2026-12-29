@@ -18,6 +18,7 @@ import { AuthContext } from '../context/AuthContext';
  *   - error: Error|null
  *   - signUp({ firstName, lastName, email, password }): create account
  *   - login(email, password): sign in
+ *   - loginWithGoogle(body): sign in or up with what Google sent back
  *   - logout(): sign out
  *   - recoverPassword(email): trigger password reset email
  *   - resetPassword(resetUrl, password): set new password

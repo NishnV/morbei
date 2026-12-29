@@ -35,6 +35,9 @@ const PrivacyPolicy = () => {
                     exchanges, and records of any communications you have with our customer support
                     team. If you choose to create an account with us, we may collect your account
                     credentials and preferences to provide a more personalized shopping experience.
+                    If you choose to sign in with Google, we receive your name, email address, and
+                    a Google account identifier from Google, and use them only to create your
+                    account and sign you in.
                     This information enables us to process your orders, deliver products,
                     communicate with you about your purchases, provide customer support, improve
                     our services, and comply with applicable legal and regulatory obligations.

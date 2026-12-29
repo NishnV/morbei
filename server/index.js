@@ -34,6 +34,7 @@ import { startBackups, backupStatus } from './services/backup.js';
 import accountRoutes from './routes/account.js';
 import { forgetCopies } from './services/address-book.js';
 import { signInStatus } from './services/account-mode.js';
+import { checkGoogle, googleClientId, googleStatus } from './services/google-sign-in.js';
 import { adminToken, tokenStatus } from './services/shopify-token.js';
 import { decideShopify, shopifyNeededFor, shopifyOff, wantedOff } from './services/shopify-switch.js';
 import { ownStock } from './services/stock.js';
@@ -108,6 +109,11 @@ app.use(compression());
 // and answered from memory.
 app.use('/api/catalogue', catalogueRoutes);
 app.use('/api/site-photos', sitePhotosRoutes);
+// Whether the sign-in page has a Google button. The client ID is public.
+app.get('/api/auth/google', (_req, res) => {
+  res.set({ 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-cache' });
+  res.json({ clientId: googleClientId() });
+});
 
 const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
   .split(',')
@@ -317,7 +323,7 @@ app.get('/api/health/ready', async (_req, res) => {
     // that may be one slow answer.
     const money = await paymentStatus();
     const ok = ['ok', 'off'].includes(shopify) && money.payments !== 'refused';
-    const body = { status: ok ? 'ok' : 'degraded', db: 'ok', shopify, ...money, auth: tokenStatus(), welcomeDiscount, stock: await ownStock() ? 'ours' : 'shopify', signIn: signInStatus(), backup: await backupStatus() };
+    const body = { status: ok ? 'ok' : 'degraded', db: 'ok', shopify, ...money, auth: tokenStatus(), welcomeDiscount, stock: await ownStock() ? 'ours' : 'shopify', signIn: signInStatus(), google: await googleStatus(), backup: await backupStatus() };
     // SHOPIFY_OFF is set but was not followed, and this is why.
     if (shopifyNeededFor().length) body.shopifyNeededFor = shopifyNeededFor();
     res.status(ok ? 200 : 503).json(body);
@@ -359,6 +365,7 @@ initDB()
     // Safety net below the webhook: recovers orders where money was captured
     // but fulfilment never completed. Runs shortly after boot, then hourly.
     startReconciler();
+    checkGoogle(); // does nothing until the GOOGLE_ variables are set
     startCatalogueSync(); // does nothing unless SERVER_CATALOGUE is on
     startOldPhotos();
     startBackups(); // does nothing until the BACKUP_ variables are set

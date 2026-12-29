@@ -59,6 +59,8 @@ Either Shopify or this server, decided by two Railway variables and explained in
 
 Our JWT is `morbei_token` in localStorage, attached by `apiFetch`. "Signed in with our session" means that token belongs to an account and there is no Shopify token. All of it is in [src/context/AuthContext.jsx](src/context/AuthContext.jsx). `users.password` never holds a password, only the kind of row (`!guest` or `!shopify`, which means any account); the hash is in `users.password_hash`. Bumping `users.token_version` ends every session; a new password does that.
 
+**Sign in with Google** ([server/services/google-sign-in.js](server/services/google-sign-in.js), [src/lib/googleSignIn.js](src/lib/googleSignIn.js)) is on when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set and Shopify no longer has the accounts. The page goes to Google and back to `/profile`; `users.google_id` is who they are. It opens an account that already has the address only when Google runs that mailbox (Gmail, Workspace) or an emailed code has proved it: keep that. Not offered inside Instagram and other apps, where Google refuses. `/api/health/ready` shows `google`.
+
 Customers are never emailed about passwords unless they have just tried to sign in or asked for a reset.
 
 ### Running without Shopify

@@ -1082,7 +1082,7 @@ export async function sendRestockRequest({ email, product }) {
  * context is how people get talked into reading one out to a stranger on the
  * phone, and the last line is there to be quoted back at them.
  */
-export async function sendVerificationCode(email, code, minutes, { signIn = false } = {}) {
+export async function sendVerificationCode(email, code, minutes, { signIn = false, google = false } = {}) {
     await deliver({
         from: STORE_FROM,
         to: email,
@@ -1113,7 +1113,9 @@ export async function sendVerificationCode(email, code, minutes, { signIn = fals
     </td></tr>
   </table></td></tr>
 ${messageBody([
-    signIn && 'You just tried to sign in. We have updated our website, so your account needs a new password. Enter this code on the sign-in page, then choose one.',
+    signIn && (google
+        ? 'You just tried to sign in with a password. Your account opens with Google and has no password yet. Enter this code on the sign-in page to choose one, or go back and press Continue with Google.'
+        : 'You just tried to sign in. We have updated our website, so your account needs a new password. Enter this code on the sign-in page, then choose one.'),
     `It expires in ${Number(minutes)} minutes.`,
     'If you did not ask for this, ignore it. Nobody from MORBEI will ever ask you for this code.',
 ])}`,

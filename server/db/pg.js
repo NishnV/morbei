@@ -125,6 +125,10 @@ export async function initDB() {
         -- person; they choose one with an emailed code when they sign in.
         ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;
         ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash_set_at TIMESTAMPTZ;
+        -- Google's own number for whoever signs in with Google. Theirs for
+        -- good, unlike the address on their Google account.
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id TEXT;
+        CREATE UNIQUE INDEX IF NOT EXISTS users_google_id ON users (google_id) WHERE google_id IS NOT NULL;
 
         -- One-time links for the password reset email.
         --
