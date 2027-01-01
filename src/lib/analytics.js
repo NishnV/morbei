@@ -66,6 +66,25 @@ function sessionId() {
 
 const API = import.meta.env.VITE_API_URL || '';
 
+// The product view Meta was not told about, because the visitor had not yet
+// agreed to it. Kept in memory only, and only the last one.
+let untold = null;
+
+/**
+ * Somebody has just agreed to Meta: tell it about the product in front of
+ * them. An ad leads straight to a product, and the view is recorded before
+ * anyone can have answered, so without this Meta never hears of the product
+ * it was paid to show. What they looked at before this page stays unsaid.
+ */
+export function tellMetaOfThisProduct() {
+    const view = untold;
+    untold = null;
+    if (!view || view.path !== window.location.pathname) return;
+    try {
+        window.fbq?.('track', 'ViewContent', view.props);
+    } catch { /* as below */ }
+}
+
 /**
  * @param {string} event  A Meta standard event name: PageView, ViewContent,
  *                        AddToCart, InitiateCheckout, Purchase.
@@ -79,6 +98,8 @@ export function track(event, props = {}, options = {}) {
     try {
         if (!options.skipMeta && typeof window.fbq === 'function') {
             window.fbq('track', event, props, options.eventID ? { eventID: options.eventID } : undefined);
+        } else if (event === 'ViewContent') {
+            untold = { path: window.location.pathname, props };
         }
     } catch { /* never let analytics break a render */ }
 

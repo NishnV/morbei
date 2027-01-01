@@ -6,6 +6,7 @@ import { installChunkErrorHandler } from './lib/chunkReload.js'
 import { installClarity } from './lib/clarity.js'
 import { installMetaPixel } from './lib/metaPixel.js'
 import { hasAnalyticsConsent, onConsentChange } from './lib/consent.js'
+import { tellMetaOfThisProduct } from './lib/analytics.js'
 import { warmCatalogue } from './lib/catalogue.js'
 
 // Before render: a deploy that lands while someone has the site open leaves
@@ -26,7 +27,11 @@ function startConsentedAnalytics() {
 }
 
 if (hasAnalyticsConsent()) startConsentedAnalytics()
-onConsentChange((state) => { if (state === 'granted') startConsentedAnalytics() })
+onConsentChange((state) => {
+  if (state !== 'granted') return
+  startConsentedAnalytics()
+  tellMetaOfThisProduct()
+})
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
